@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Xaloqi
+#
+# SID 0x29 Authentication, APCE unidirectional (EDS#52), end to end against an
+# EDS build with 0x29 (examples/basic_ecu_doip or examples/dual_transport_ecu
+# built with auth.conf). The xaloqi.sim virtual ECU does not implement 0x29.
+#
+# Certificates and keys: pki/, TEST-ONLY (tools/make_test_pki.py). The ECU
+# trusts pki/root_cert.pem and maps role "calibration" to the 0x27 level 0x01
+# and "viewer" to 0x03. DID 0xF187 is writable in the extended session at
+# level 0x01.
+#
+# Paths are relative to core/ (run from there), or to the --config file.
+# Jobs run in this order; auth_lockout last (it waits out the 10 s delay).
+
+jobs:
+  auth_unlocks_write:
+    description: >
+      0xF187 is locked before (0x34 in a build with 0x29), writable after a
+      valid proof, still writable after a return to the default session (the
+      role is not a session state), locked again after deAuthenticate.
+    timeout_ms: 20000
+    on_failure: abort
+    steps:
+      - action: session
+        value: extended
+      - action: write_did
+        did: "0xF187"
+        data: "58414C4F51492D41303239"
+        expect_nrc: "0x34"          # authenticationRequired
+      - action: authenticate
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/tester_key.pem
+        role: calibration
+      - action: write_did
+        did: "0xF187"
+        data: "58414C4F51492D41303239"
+      - action: session
+        value: default
+      - action: session
+        value: extended
+      - action: write_did           # the role survives the session change
+        did: "0xF187"
+        data: "58414C4F51492D41303239"
+      - action: deauthenticate
+      - action: write_did
+        did: "0xF187"
+        data: "58414C4F51492D41303239"
+        expect_nrc: "0x34"
+      - action: session
+        value: default
+
+  auth_role_not_granted:
+    description: >
+      A valid certificate whose role ("viewer", level 0x03) does not grant
+      the level 0xF187 needs: authenticated, still refused, with 0x33.
+    timeout_ms: 20000
+    on_failure: abort
+    steps:
+      - action: authenticate
+        cert: examples/authentication/pki/tester_viewer.pem
+        key: examples/authentication/pki/tester_key.pem
+        role: viewer
+      - action: session
+        value: extended
+      - action: write_did
+        did: "0xF187"
+        data: "58414C4F51492D41303239"
+        expect_nrc: "0x33"          # securityAccessDenied: authenticated, not granted
+      - action: deauthenticate
+      - action: session
+        value: default
+
+  auth_refusals:
+    description: >
+      Wrong root, bad signature, replayed proof, proof for a stale challenge,
+      no role: each refused. A successful authentication between them clears
+      the attempt counter, so none of this reaches the lockout.
+    timeout_ms: 30000
+    on_failure: abort
+    steps:
+      - action: authenticate        # signed by a root the ECU does not trust
+        cert: examples/authentication/pki/tester_other_root.pem
+        key: examples/authentication/pki/tester_key.pem
+        expect_nrc: "0x52"
+      - action: authenticate        # proof signed with a key the certificate does not hold
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/wrong_key.pem
+        expect_nrc: "0x58"
+      - action: authenticate        # clears the counter (2 failures so far)
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/tester_key.pem
+      - action: authenticate        # accepted once, the same proof again is refused
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/tester_key.pem
+        mode: replay
+        expect_nrc: "0x24"
+      - action: authenticate        # proof for the first of two challenges
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/tester_key.pem
+        mode: stale_challenge
+        expect_nrc: "0x58"
+      - action: authenticate        # no role extension
+        cert: examples/authentication/pki/tester_no_role.pem
+        key: examples/authentication/pki/tester_key.pem
+        expect_nrc: "0x55"
+      - action: authenticate        # clears the counter again
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/tester_key.pem
+      - action: deauthenticate
+
+  auth_lockout:
+    description: >
+      Refused proofs count in the 0x27 attempt counter: the third answers
+      0x36 and starts the delay, during which even a valid certificate gets
+      0x37. After the delay (10 s in the EDS examples) authentication works.
+    timeout_ms: 30000
+    on_failure: abort
+    steps:
+      - action: authenticate
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/wrong_key.pem
+        expect_nrc: "0x58"
+      - action: authenticate
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/wrong_key.pem
+        expect_nrc: "0x58"
+      - action: authenticate
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/wrong_key.pem
+        expect_nrc: "0x36"          # exceededNumberOfAttempts: the delay starts
+      - action: authenticate
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/tester_key.pem
+        expect_nrc: "0x37"          # requiredTimeDelayNotExpired
+      - action: delay
+        ms: 10500
+      - action: authenticate
+        cert: examples/authentication/pki/tester_calibration.pem
+        key: examples/authentication/pki/tester_key.pem
+      - action: deauthenticate

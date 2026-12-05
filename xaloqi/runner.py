@@ -113,7 +113,7 @@ except ImportError as _e:
 # Version
 # ---------------------------------------------------------------------------
 
-RUNNER_VERSION      = "1.5.13"
+RUNNER_VERSION      = "1.5.14"
 JSON_SCHEMA_VERSION = 1
 
 
@@ -174,9 +174,17 @@ NRC_NAMES: Dict[int, str] = {
     0x24: "requestSequenceError",
     0x31: "requestOutOfRange",
     0x33: "securityAccessDenied",
+    0x34: "authenticationRequired",
     0x35: "invalidKey",
     0x36: "exceededNumberOfAttempts",
     0x37: "requiredTimeDelayNotExpired",
+    0x51: "certificateVerificationFailedInvalidSignature",
+    0x52: "certificateVerificationFailedInvalidChainOfTrust",
+    0x54: "certificateVerificationFailedInvalidFormat",
+    0x55: "certificateVerificationFailedInvalidContent",
+    0x58: "ownershipVerificationFailed",
+    0x59: "challengeCalculationFailed",
+    0x5C: "configurationDataUsageFailed",
     0x70: "uploadDownloadNotAccepted",
     0x72: "generalProgrammingFailure",
     0x73: "wrongBlockSequenceCounter",
@@ -200,7 +208,7 @@ ROUTINE_SUB_FN_MAP = {
     "results":        RoutineControl.REQUEST_RESULT,
 }
 
-# The 20 built-in (free) actions. SOME/IP and SOVD actions are registered by
+# The 22 built-in (free) actions. SOME/IP and SOVD actions are registered by
 # xaloqi-tester-pro through the xaloqi_tester.runner_actions entry-point group.
 VALID_ACTIONS = frozenset({
     "session", "security_access", "read_did", "write_did",
@@ -209,7 +217,13 @@ VALID_ACTIONS = frozenset({
     "routine", "request_download", "request_upload",
     "transfer_data", "request_transfer_exit", "ecu_reset",
     "tester_present", "delay", "assert", "foreach_did",
+    "authenticate", "deauthenticate",
 })
+
+# 0x29 `authenticate` modes. normal: one exchange. replay: a valid exchange,
+# then the same proof again (the ECU must refuse it). stale_challenge: two
+# 0x01 requests, the proof signed for the first challenge.
+AUTH_MODES = ("normal", "replay", "stale_challenge")
 
 
 def known_actions() -> frozenset:
@@ -349,6 +363,8 @@ ACTION_STEP_KEYS: Dict[str, frozenset] = {
     "delay":                   frozenset({"ms"}),
     "assert":                  frozenset({"variable", "length", "contains", "not_nrc"}),
     "foreach_did":             frozenset({"min_session", "expect_ok", "save_results"}),
+    "authenticate":            frozenset({"cert", "key", "role", "client_challenge", "mode"}),
+    "deauthenticate":          frozenset(),
 }
 
 
@@ -431,6 +447,25 @@ def validate_job_schema(
                         f"{job_name}.steps[{i}] ({action}): "
                         f"'did' must be a 4-digit hex string (e.g. 0xF190)"
                     )
+            elif action == "authenticate":
+                for f in ("cert", "key"):
+                    if not isinstance(step.get(f), str) or not step.get(f):
+                        errors.append(
+                            f"{job_name}.steps[{i}] (authenticate): '{f}' must be a file path")
+                mode = step.get("mode", "normal")
+                if mode not in AUTH_MODES:
+                    errors.append(
+                        f"{job_name}.steps[{i}] (authenticate): 'mode' must be one of "
+                        f"{list(AUTH_MODES)}, got '{mode}'")
+                role = step.get("role")
+                if role is not None and (not isinstance(role, str) or not role):
+                    errors.append(
+                        f"{job_name}.steps[{i}] (authenticate): 'role' must be a non-empty string")
+                chc = step.get("client_challenge")
+                if chc is not None and not re.match(r"^([0-9A-Fa-f]{2})+$", str(chc)):
+                    errors.append(
+                        f"{job_name}.steps[{i}] (authenticate): 'client_challenge' must be "
+                        f"hex bytes (e.g. 0102030405060708)")
             elif action == "routine":
                 sub_fn = step.get("sub_fn", "start")
                 if sub_fn not in ROUTINE_SUB_FN_MAP:
@@ -740,6 +775,8 @@ class CampaignExecutor:
             "delay":                 self._step_delay,
             "assert":                self._step_assert,
             "foreach_did":           self._step_foreach_did,
+            "authenticate":          self._step_authenticate,
+            "deauthenticate":        self._step_deauthenticate,
         }
 
         handler = dispatch.get(action)
@@ -863,6 +900,71 @@ class CampaignExecutor:
                 params={"level": level}, success=False,
                 nrc=e.nrc, nrc_name=e.name, error=str(e),
             )
+
+    def _auth_path(self, path: str) -> str:
+        """A cert/key path as written, else relative to the config file."""
+        if os.path.exists(path) or os.path.isabs(path):
+            return path
+        alt = os.path.join(os.path.dirname(os.path.abspath(self.config_path)), path)
+        return alt if os.path.exists(alt) else path
+
+    async def _step_authenticate(self, step: dict, index: int) -> StepResult:
+        """0x29 APCE unidirectional: 0x01 (certificate) then 0x03 (proof)."""
+        from .tester._auth import (
+            certificate_has_role, load_certificate, load_private_key, sign_challenge)
+        cert_path = self._auth_path(str(step.get("cert", "")))
+        key_path  = self._auth_path(str(step.get("key", "")))
+        role      = step.get("role")
+        mode      = step.get("mode", "normal")
+        chc       = bytes.fromhex(str(step.get("client_challenge", "")))
+        params    = {"cert": step.get("cert"), "role": role, "mode": mode}
+        if self._is_sovd_transport():
+            return StepResult(
+                index=index, action="authenticate", params=params, success=True, skipped=True,
+                error="[SOVD] authenticate step is not applicable over SOVD transport — skipped",
+            )
+        try:
+            cert = load_certificate(cert_path)
+            key  = load_private_key(key_path)
+        except (OSError, ValueError) as e:
+            return StepResult(index=index, action="authenticate", params=params,
+                              success=False, error=f"authenticate: {e}")
+        if role is not None and not certificate_has_role(cert, role):
+            return StepResult(
+                index=index, action="authenticate", params=params, success=False,
+                error=f"authenticate: certificate '{step.get('cert')}' does not carry role '{role}'")
+        tester = self._resolve_tester(step)
+        try:
+            if mode == "stale_challenge":
+                old = await tester.verify_certificate_unidirectional(cert, chc)
+                await tester.verify_certificate_unidirectional(cert, chc)
+                resp = await tester.proof_of_ownership(sign_challenge(key, old.challenge, chc))
+            else:
+                ch = await tester.verify_certificate_unidirectional(cert, chc)
+                proof = sign_challenge(key, ch.challenge, chc)
+                resp = await tester.proof_of_ownership(proof)
+                if mode == "replay":
+                    resp = await tester.proof_of_ownership(proof)
+            return StepResult(index=index, action="authenticate", params=params,
+                              success=True, response_pdu=_hex(resp.raw))
+        except NrcError as e:
+            return StepResult(index=index, action="authenticate", params=params,
+                              success=False, nrc=e.nrc, nrc_name=e.name, error=str(e))
+
+    async def _step_deauthenticate(self, step: dict, index: int) -> StepResult:
+        """0x29 0x00 deAuthenticate."""
+        if self._is_sovd_transport():
+            return StepResult(
+                index=index, action="deauthenticate", params={}, success=True, skipped=True,
+                error="[SOVD] deauthenticate step is not applicable over SOVD transport — skipped",
+            )
+        try:
+            resp = await self._resolve_tester(step).deauthenticate()
+            return StepResult(index=index, action="deauthenticate", params={},
+                              success=True, request_pdu="29 00", response_pdu=_hex(resp.raw))
+        except NrcError as e:
+            return StepResult(index=index, action="deauthenticate", params={},
+                              success=False, nrc=e.nrc, nrc_name=e.name, error=str(e))
 
     async def _step_read_did(self, step: dict, index: int) -> StepResult:
         did_str   = step.get("did", "")
@@ -1334,6 +1436,10 @@ class CampaignExecutor:
             return f"routine({step.get('id', '?')},{step.get('sub_fn', '?')})"
         if action == "delay":
             return f"delay({step.get('ms', 500)}ms)"
+        if action == "authenticate":
+            mode = step.get("mode", "normal")
+            extra = "" if mode == "normal" else f",{mode}"
+            return f"authenticate({step.get('role') or Path(str(step.get('cert', '?'))).stem}{extra})"
         # Plugin actions may attach a `step_label(step) -> str` attribute to
         # their handler for a richer terminal label.
         plugin_handler = _plugins.get_runner_actions().get(action)

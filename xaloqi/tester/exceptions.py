@@ -62,6 +62,32 @@ class TransportError(UdsError):
     """ISO-TP framing or CAN bus error."""
 
 
+class RoutingActivationRefused(TransportError):
+    """DoIP routing activation answered with a refusal (ISO 13400-2).
+
+    ``code`` is the routing activation response code. 0x01 means the entity
+    has no free socket for another tester: an ECU that checked the current
+    tester with an alive check and found it alive refuses a newcomer this
+    way (EDS#409). A subclass of :class:`TransportError`, so code that
+    catches that keeps working.
+    """
+
+    NAMES = {
+        0x00: "unknown source address",
+        0x01: "all sockets registered and active",
+        0x02: "source address differs from the one registered on this socket",
+        0x03: "source address already registered and active on another socket",
+        0x04: "missing authentication",
+        0x05: "rejected confirmation",
+        0x06: "unsupported routing activation type",
+    }
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        name = self.NAMES.get(code, "refused")
+        super().__init__(f"DoIP: Routing Activation failed with code 0x{code:02X} ({name})")
+
+
 class FlowControlOverflowError(TransportError):
     """ECU rejected the multi-frame transfer with Flow Control OVERFLOW (FS=2)."""
 

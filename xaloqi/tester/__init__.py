@@ -29,6 +29,7 @@ from typing import (
 from .exceptions import (
     UdsError, NrcError, TimeoutError, TransportError, ConfigError, LicenseError,
     SovdError, FlowControlOverflowError, ResponsePendingTimeoutError,
+    RoutingActivationRefused,
 )
 from ._isotp import IsoTpEngine, decode_st_min, _WFT_MAX, _N_BS_TIMEOUT
 from ._security import derive_key
@@ -47,10 +48,11 @@ __all__ = [
     # Response types
     "UdsResponse", "ResponsePending", "DidResponse", "MemoryResponse", "DtcRecord", "DtcResponse",
     "FaultDetectionCounterRecord", "FaultDetectionCounterResponse",
-    "SecuritySeedResponse", "RoutineResponse",
+    "SecuritySeedResponse", "AuthChallengeResponse", "RoutineResponse",
     # Exceptions
     "UdsError", "NrcError", "TimeoutError", "TransportError", "ConfigError", "LicenseError",
     "SovdError", "FlowControlOverflowError", "ResponsePendingTimeoutError",
+    "RoutingActivationRefused",
     # SOVD (pro, lazy re-export)
     "SovdTester",
     # Config
@@ -233,6 +235,13 @@ class SecuritySeedResponse(UdsResponse):
 
 
 @dataclass
+class AuthChallengeResponse(UdsResponse):
+    """0x29 verifyCertificateUnidirectional positive response (69 01)."""
+    return_value: int
+    challenge: bytes
+
+
+@dataclass
 class RoutineResponse(UdsResponse):
     routine_id: int
     control_type: int
@@ -252,9 +261,17 @@ _NRC_NAMES = {
     0x24: "requestSequenceError",
     0x31: "requestOutOfRange",
     0x33: "securityAccessDenied",
+    0x34: "authenticationRequired",
     0x35: "invalidKey",
     0x36: "exceededNumberOfAttempts",
     0x37: "requiredTimeDelayNotExpired",
+    0x51: "certificateVerificationFailedInvalidSignature",
+    0x52: "certificateVerificationFailedInvalidChainOfTrust",
+    0x54: "certificateVerificationFailedInvalidFormat",
+    0x55: "certificateVerificationFailedInvalidContent",
+    0x58: "ownershipVerificationFailed",
+    0x59: "challengeCalculationFailed",
+    0x5C: "configurationDataUsageFailed",
     0x70: "uploadDownloadNotAccepted",
     0x72: "generalProgrammingFailure",
     0x73: "wrongBlockSequenceCounter",
@@ -772,6 +789,69 @@ class UdsTester:
             raise TransportError(f"SecurityAccess key response: expected 0x67, got 0x{resp[0]:02X}")
         return UdsResponse(raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending)
 
+    # ── Authentication (0x29, APCE unidirectional) ───────────────────────────
+
+    async def authentication_configuration(self) -> UdsResponse:
+        """0x29 0x08 authenticationConfiguration -> 69 08 <returnValue>."""
+        resp = await self._request(bytes([0x29, 0x08]))
+        self._expect_auth_response(resp, 0x08)
+        return UdsResponse(raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending)
+
+    async def verify_certificate_unidirectional(
+        self, certificate: bytes, client_challenge: bytes = b"",
+        communication_configuration: int = 0x00,
+    ) -> AuthChallengeResponse:
+        """0x29 0x01: send the tester certificate (DER); returns the server challenge."""
+        pdu = (bytes([0x29, 0x01, communication_configuration & 0xFF])
+               + len(certificate).to_bytes(2, "big") + bytes(certificate)
+               + len(client_challenge).to_bytes(2, "big") + bytes(client_challenge))
+        resp = await self._request(pdu)
+        self._expect_auth_response(resp, 0x01)
+        if len(resp) < 5:
+            raise TransportError(f"Authentication 0x01 response too short ({len(resp)} bytes)")
+        n = int.from_bytes(resp[3:5], "big")
+        if len(resp) < 5 + n:
+            raise TransportError("Authentication 0x01 response shorter than its challenge length")
+        return AuthChallengeResponse(
+            raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending,
+            return_value=resp[2], challenge=resp[5:5 + n],
+        )
+
+    async def proof_of_ownership(self, proof: bytes, ephemeral_key: bytes = b"") -> UdsResponse:
+        """0x29 0x03: send the proof (raw ECDSA r || s)."""
+        pdu = (bytes([0x29, 0x03]) + len(proof).to_bytes(2, "big") + bytes(proof)
+               + len(ephemeral_key).to_bytes(2, "big") + bytes(ephemeral_key))
+        resp = await self._request(pdu)
+        self._expect_auth_response(resp, 0x03)
+        return UdsResponse(raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending)
+
+    async def deauthenticate(self) -> UdsResponse:
+        """0x29 0x00 deAuthenticate -> 69 00 10."""
+        resp = await self._request(bytes([0x29, 0x00]))
+        self._expect_auth_response(resp, 0x00)
+        return UdsResponse(raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending)
+
+    async def authenticate(self, certificate, private_key,
+                           client_challenge: bytes = b"") -> UdsResponse:
+        """0x29 APCE unidirectional in one call: 0x01 with the certificate,
+        then 0x03 with the challenge signed by private_key.
+
+        certificate: DER bytes or a PEM/DER file path. private_key: a
+        pycryptodome ECC key, or a PEM/DER file path / bytes.
+        """
+        from ._auth import load_certificate, load_private_key, sign_challenge
+        cert = load_certificate(certificate)
+        key = private_key if hasattr(private_key, "has_private") else load_private_key(private_key)
+        ch = await self.verify_certificate_unidirectional(cert, client_challenge)
+        return await self.proof_of_ownership(sign_challenge(key, ch.challenge, client_challenge))
+
+    @staticmethod
+    def _expect_auth_response(resp: bytes, sub_function: int) -> None:
+        if len(resp) < 3 or resp[0] != 0x69 or (resp[1] & 0x7F) != sub_function:
+            raise TransportError(
+                f"Authentication 0x{sub_function:02X} response: expected 69 {sub_function:02X} .., "
+                f"got {resp[:3].hex(' ')}")
+
     # ── Data ─────────────────────────────────────────────────────────────────
 
     async def read_did(self, did_id: int) -> DidResponse:
@@ -1210,6 +1290,12 @@ class SyncUdsTester:
 
     def send_key(self, level: int, key: bytes) -> UdsResponse:
         return self._run(self._async_tester.send_key(level, key))
+
+    def authenticate(self, certificate, private_key, client_challenge: bytes = b"") -> UdsResponse:
+        return self._run(self._async_tester.authenticate(certificate, private_key, client_challenge))
+
+    def deauthenticate(self) -> UdsResponse:
+        return self._run(self._async_tester.deauthenticate())
 
     def read_did(self, did_id: int) -> DidResponse:
         return self._run(self._async_tester.read_did(did_id))

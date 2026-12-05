@@ -25,7 +25,19 @@ _CONFIG = _PKG_EXAMPLES / "testlab_config.yaml"
 _CAMPAIGNS = sorted([*(_CORE / "campaigns").glob("*.yaml"),
                      *(_CORE / "examples").glob("*/campaign.yaml"),
                      *(_PKG_EXAMPLES / "campaigns").glob("*.yaml")])
-_JOBS = [(c, j) for c in _CAMPAIGNS for j in yaml.safe_load(c.read_text())["jobs"]]
+# xaloqi.sim does not implement SID 0x29 (EDS#52: it answers 7F 29 11), so a
+# campaign that authenticates runs against an EDS build instead (EDS CI), and
+# against a stub ECU in tests/test_authenticate.py.
+_NEEDS_REAL_ECU = {"authenticate", "deauthenticate"}
+
+
+def _sim_can_run(campaign: Path) -> bool:
+    jobs = yaml.safe_load(campaign.read_text())["jobs"].values()
+    return not any(s.get("action") in _NEEDS_REAL_ECU for j in jobs for s in j["steps"])
+
+
+_JOBS = [(c, j) for c in _CAMPAIGNS if _sim_can_run(c)
+         for j in yaml.safe_load(c.read_text())["jobs"]]
 
 
 @pytest.mark.skipif(not (_CORE / "examples").is_dir(), reason="needs a repo checkout (_repo_checkout)")

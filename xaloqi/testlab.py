@@ -19,7 +19,7 @@ USAGE:
 
 JSON INPUT: schema_version 1 — produced by testlab-run --json.
 
-VERSION: 1.5.13
+VERSION: 1.5.14
 =============================================================================
 """
 
@@ -65,9 +65,17 @@ NRC_NAMES: Dict[int, str] = {
     0x24: "requestSequenceError",
     0x31: "requestOutOfRange",
     0x33: "securityAccessDenied",
+    0x34: "authenticationRequired",
     0x35: "invalidKey",
     0x36: "exceededNumberOfAttempts",
     0x37: "requiredTimeDelayNotExpired",
+    0x51: "certificateVerificationFailedInvalidSignature",
+    0x52: "certificateVerificationFailedInvalidChainOfTrust",
+    0x54: "certificateVerificationFailedInvalidFormat",
+    0x55: "certificateVerificationFailedInvalidContent",
+    0x58: "ownershipVerificationFailed",
+    0x59: "challengeCalculationFailed",
+    0x5C: "configurationDataUsageFailed",
     0x70: "uploadDownloadNotAccepted",
     0x72: "generalProgrammingFailure",
     0x73: "wrongBlockSequenceCounter",
