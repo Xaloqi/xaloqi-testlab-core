@@ -1,0 +1,47 @@
+# Xaloqi EDS#654: the ECU hands I/O control back when the session times out.
+#
+# Against EDS examples/robot_joint_controller_ecu on native_sim (SocketCAN),
+# with --no-keepalive so the S3 timer (5 s) can run out. The read right after
+# the delay must be refused (back in the default session), so a run with
+# keepalive on fails there instead of passing for another reason. DID 0xA020
+# Axis0BrakeOutput: 0x00 engaged on its own, held released (0x01) by
+# shortTermAdjustment.
+
+jobs:
+  io_control_s3:
+    description: Release the brake under 0x2F, let S3 expire, read it back
+    timeout_ms: 30000
+    on_failure: abort
+    steps:
+      - action: session
+        value: extended
+      - action: security_access
+        level: 1
+      - action: io_control
+        did: "0xA020"
+        param: short_term_adjustment
+        data: "01"
+        save_as: state
+      - action: assert
+        variable: state
+        contains: "01"
+      - action: read_did
+        did: "0xA020"
+        save_as: held
+      - action: assert
+        variable: held
+        contains: "01"
+      - action: delay                       # no TesterPresent: S3 (5 s) expires
+        ms: 6500
+      - action: read_did                    # refused: the ECU is back in the default
+        did: "0xA020"                       # session (0xA020 needs extended). With
+        expect_ok: false                    # keepalive on, this step fails.
+      - action: session
+        value: extended
+      - action: read_did
+        did: "0xA020"
+        save_as: after
+      - action: assert
+        variable: after
+        length: 1
+        contains: "00"                      # engaged again: control was handed back

@@ -48,6 +48,8 @@ __all__ = [
     # Response types
     "UdsResponse", "ResponsePending", "DidResponse", "MemoryResponse", "DtcRecord", "DtcResponse",
     "FaultDetectionCounterRecord", "FaultDetectionCounterResponse",
+    "DtcSnapshotIdentification", "DtcSnapshotIdResponse", "DtcDataRecord", "DtcDataResponse",
+    "DtcExtDataByRecordEntry", "DtcExtDataByRecordResponse", "IoControlResponse",
     "SecuritySeedResponse", "AuthChallengeResponse", "RoutineResponse",
     # Exceptions
     "UdsError", "NrcError", "TimeoutError", "TransportError", "ConfigError", "LicenseError",
@@ -229,6 +231,77 @@ class FaultDetectionCounterResponse(UdsResponse):
 
 
 @dataclass
+class DtcSnapshotIdentification:
+    """One entry of 0x19 0x03: a DTC and one of its stored snapshot records."""
+    code: int
+    record_number: int
+
+
+@dataclass
+class DtcSnapshotIdResponse(UdsResponse):
+    """0x19 0x03 reportDTCSnapshotIdentification [Xaloqi/EDS#388]."""
+    records: List[DtcSnapshotIdentification] = field(default_factory=list)
+
+
+@dataclass
+class DtcDataRecord:
+    """One snapshot (0x04) or extended-data (0x06) record of a DTC.
+
+    ``data`` is the record's bytes after its record number (for a snapshot,
+    after numberOfIdentifiers too: the {DID, data} pairs). ``dids`` maps each
+    DID to its data when the DID lengths were known, else None.
+    """
+    record_number: int
+    data: bytes
+    dids: Optional[Dict[int, bytes]] = None
+
+
+@dataclass
+class DtcDataResponse(UdsResponse):
+    """0x19 0x04 / 0x06: the DTC, its status and its stored records.
+
+    ``payload`` is everything after DTCAndStatusRecord (empty: no record
+    stored). ``records`` is the payload split per record; it stops at the
+    first record whose length is not known and keeps the rest in ``payload``
+    only (``complete`` is then False).
+    """
+    code: int = 0
+    status_mask: int = 0
+    payload: bytes = b""
+    records: List[DtcDataRecord] = field(default_factory=list)
+    complete: bool = True
+
+
+@dataclass
+class DtcExtDataByRecordEntry:
+    """One DTC of 0x19 0x16: its status and the record's data."""
+    code: int
+    status_mask: int
+    data: bytes
+
+
+@dataclass
+class DtcExtDataByRecordResponse(UdsResponse):
+    """0x19 0x16 reportDTCExtDataRecordByRecordNumber [Xaloqi/EDS#145].
+
+    ``entries`` needs the record length; without it only ``payload`` (after
+    the echoed record number) is set and ``complete`` is False.
+    """
+    record_number: int = 0
+    payload: bytes = b""
+    entries: List[DtcExtDataByRecordEntry] = field(default_factory=list)
+    complete: bool = True
+
+
+@dataclass
+class IoControlResponse(UdsResponse):
+    """0x2F InputOutputControlByIdentifier positive response."""
+    did: int = 0
+    param: int = 0
+    control_state: bytes = b""
+
+
+@dataclass
 class SecuritySeedResponse(UdsResponse):
     level: int
     seed: bytes
@@ -285,6 +358,60 @@ _NRC_NAMES = {
 # UdsTester
 # ---------------------------------------------------------------------------
 
+
+def _parse_dtc_records(resp: bytes, tester: "UdsTester", snapshot: bool,
+                       lengths: Dict[int, int], single: bool) -> DtcDataResponse:
+    """Split a 0x19 0x04 / 0x06 response into records (see DtcDataResponse)."""
+    code = int.from_bytes(resp[2:5], "big") if len(resp) >= 5 else 0
+    status = resp[5] if len(resp) >= 6 else 0
+    payload = bytes(resp[6:])
+    records: List[DtcDataRecord] = []
+    complete = True
+    i = 0
+    while i < len(payload):
+        rec = payload[i]
+        if snapshot:
+            if i + 2 > len(payload):
+                complete = False
+                break
+            n_ids = payload[i + 1]
+            j = i + 2
+            dids: Dict[int, bytes] = {}
+            known = True
+            for _ in range(n_ids):
+                if j + 2 > len(payload):
+                    known = False
+                    break
+                did = int.from_bytes(payload[j:j + 2], "big")
+                if did not in lengths:
+                    known = False
+                    break
+                dids[did] = payload[j + 2:j + 2 + lengths[did]]
+                j += 2 + lengths[did]
+            if not known:
+                if single and not records:
+                    records.append(DtcDataRecord(rec, payload[i + 1:], None))
+                    i = len(payload)
+                    break
+                complete = False
+                break
+            records.append(DtcDataRecord(rec, payload[i + 1:j], dids))
+            i = j
+        else:
+            if rec in lengths:
+                n = lengths[rec]
+            elif single and not records:
+                n = len(payload) - i - 1
+            else:
+                complete = False
+                break
+            records.append(DtcDataRecord(rec, payload[i + 1:i + 1 + n]))
+            i += 1 + n
+    return DtcDataResponse(raw=resp, latency_ms=tester._last_latency_ms,
+                           pending=tester._last_pending, code=code, status_mask=status,
+                           payload=payload, records=records, complete=complete)
+
+
 class UdsTester:
     """
     Async UDS tester. Use as an async context manager.
@@ -305,6 +432,10 @@ class UdsTester:
         max_pending: Cap in seconds on one request's whole exchange once the
                     ECU has answered 0x78. Past it, ResponsePendingTimeoutError.
                     Default 120 s.
+        fc_id:      CAN ID for the flow-control frames the tester sends while it
+                    receives a multi-frame answer. Default: tx_id. Set it to the
+                    ECU's physical request ID when tx_id is a functional ID: ISO
+                    15765-2 allows flow control only on the physical channel.
     """
 
     def __init__(
@@ -318,6 +449,7 @@ class UdsTester:
         verbose: bool = False,
         p2_star_timeout: float = 5.5,
         max_pending: float = 120.0,
+        fc_id: Optional[int] = None,
     ) -> None:
         if p2_star_timeout <= 0:
             raise ValueError(f"p2_star_timeout must be > 0, got {p2_star_timeout}")
@@ -326,6 +458,7 @@ class UdsTester:
         self._interface = interface
         self._rx_id = rx_id
         self._tx_id = tx_id
+        self._fc_id = tx_id if fc_id is None else fc_id
         self._timeout = timeout
         self._keepalive = keepalive
         self._p2_timeout = p2_timeout
@@ -611,8 +744,8 @@ class UdsTester:
                 expected_sn = 1
                 # Send FC CTS immediately
                 fc_cts = self._isotp.flow_control_cts()
-                self._log("TX-FC", self._tx_id, fc_cts)
-                await self._bus.send(self._tx_id, fc_cts)
+                self._log("TX-FC", self._fc_id, fc_cts)
+                await self._bus.send(self._fc_id, fc_cts)
                 # Extend deadline for multi-frame reception
                 deadline = time.monotonic() + timeout
 
@@ -1017,18 +1150,15 @@ class UdsTester:
         return UdsResponse(raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending)
 
     async def read_dtcs_fault_counter(self) -> FaultDetectionCounterResponse:
-        """0x19/0x0B reportDTCFaultDetectionCounter — ISO 14229-1 §11.3.11.
+        """0x19/0x14 reportDTCFaultDetectionCounter.
 
         Returns pre-confirmed DTCs (testFailed == 0, counter < 0xFF) with their
         fault detection counter value. Response has NO DTCStatusAvailabilityMask
-        byte — 4-byte records start immediately after [0x59, 0x0B].
+        byte — 4-byte records start immediately after [0x59, 0x14].
         """
-        pdu = bytes([0x19, 0x0B])
-        resp = await self._request(pdu)
-        if resp[0] != 0x59:
-            raise TransportError(f"ReadDTCFaultCounter response: expected 0x59, got 0x{resp[0]:02X}")
+        resp = await self._read_dtc_info(bytes([0x19, 0x14]), "ReadDTCFaultCounter")
         records: List[FaultDetectionCounterRecord] = []
-        # resp: [0x59, 0x0B, {dtc3B, counter}...] — no availability mask
+        # resp: [0x59, 0x14, {dtc3B, counter}...] — no availability mask
         offset = 2
         while offset + 3 < len(resp):
             code    = int.from_bytes(resp[offset:offset + 3], "big")
@@ -1038,17 +1168,14 @@ class UdsTester:
         return FaultDetectionCounterResponse(raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending, records=records)
 
     async def read_dtcs_permanent(self) -> DtcResponse:
-        """0x19/0x19 reportDTCWithPermanentStatus — ISO 14229-1 §11.3.25.
+        """0x19/0x15 reportDTCWithPermanentStatus.
 
         Returns DTCs marked permanent (not clearable by SID 0x14). Same 4-byte
         record format as 0x02; availability mask is at byte 2.
         """
-        pdu = bytes([0x19, 0x19])
-        resp = await self._request(pdu)
-        if resp[0] != 0x59:
-            raise TransportError(f"ReadDTCPermanentStatus response: expected 0x59, got 0x{resp[0]:02X}")
+        resp = await self._read_dtc_info(bytes([0x19, 0x15]), "ReadDTCPermanentStatus")
         dtcs: List[DtcRecord] = []
-        # resp: [0x59, 0x19, availMask, {dtc3B, statusByte}...] — same layout as 0x02
+        # resp: [0x59, 0x15, availMask, {dtc3B, statusByte}...] — same layout as 0x02
         offset = 3
         while offset + 3 < len(resp):
             code   = int.from_bytes(resp[offset:offset + 3], "big")
@@ -1056,6 +1183,114 @@ class UdsTester:
             offset += 4
             dtcs.append(DtcRecord(code=code, status_mask=status, description=""))
         return DtcResponse(raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending, dtcs=dtcs)
+
+    # ── DTC records [Xaloqi/EDS#388] ─────────────────────────────────────────
+
+    async def _read_dtc_info(self, pdu: bytes, what: str) -> bytes:
+        resp = await self._request(pdu)
+        if resp[0] != 0x59 or len(resp) < 2 or resp[1] != pdu[1]:
+            raise TransportError(f"{what} response: expected 59 {pdu[1]:02X}, got {resp[:2].hex(' ')}")
+        return resp
+
+    async def read_dtc_snapshot_ids(self) -> DtcSnapshotIdResponse:
+        """0x19 0x03 reportDTCSnapshotIdentification: every stored (DTC, record)."""
+        resp = await self._read_dtc_info(bytes([0x19, 0x03]), "ReadDTCSnapshotIdentification")
+        body = resp[2:]
+        records = [DtcSnapshotIdentification(int.from_bytes(body[i:i + 3], "big"), body[i + 3])
+                   for i in range(0, len(body) - 3, 4)]
+        return DtcSnapshotIdResponse(raw=resp, latency_ms=self._last_latency_ms,
+                                     pending=self._last_pending, records=records)
+
+    async def read_dtc_snapshot(
+        self, code: int, record_number: int = 0xFF,
+        did_lengths: Optional[Dict[int, int]] = None,
+    ) -> DtcDataResponse:
+        """0x19 0x04 reportDTCSnapshotRecordByDTCNumber.
+
+        Response: ``59 04 DTC(3) status {recNo nIds {DID(2) data}*}*``. The
+        DIDs' data lengths are not on the wire: pass ``did_lengths`` (DID ->
+        bytes) to split the records; without them only ``payload`` is set,
+        unless the request named one record (its data is then the rest).
+        """
+        pdu = bytes([0x19, 0x04]) + code.to_bytes(3, "big") + bytes([record_number])
+        resp = await self._read_dtc_info(pdu, "ReadDTCSnapshotRecord")
+        return _parse_dtc_records(resp, self, snapshot=True, lengths=did_lengths or {},
+                                  single=record_number != 0xFF)
+
+    async def read_dtc_extdata(
+        self, code: int, record_number: int = 0xFF,
+        record_lengths: Optional[Dict[int, int]] = None,
+    ) -> DtcDataResponse:
+        """0x19 0x06 reportDTCExtDataRecordByDTCNumber.
+
+        Response: ``59 06 DTC(3) status {recNo data}*``. Pass
+        ``record_lengths`` (record number -> bytes) to split several records;
+        a request for one record needs none. 0xFE asks for the OBD records.
+        """
+        pdu = bytes([0x19, 0x06]) + code.to_bytes(3, "big") + bytes([record_number])
+        resp = await self._read_dtc_info(pdu, "ReadDTCExtDataRecord")
+        return _parse_dtc_records(resp, self, snapshot=False, lengths=record_lengths or {},
+                                  single=record_number not in (0xFE, 0xFF))
+
+    async def read_dtc_extdata_by_record(
+        self, record_number: int, length: Optional[int] = None,
+    ) -> DtcExtDataByRecordResponse:
+        """0x19 0x16 reportDTCExtDataRecordByRecordNumber: every DTC with this
+        extended-data record stored. Response ``59 16 recNo {DTC(3) status data}*``;
+        ``length`` (the record's data bytes) splits it per DTC."""
+        resp = await self._read_dtc_info(bytes([0x19, 0x16, record_number]),
+                                         "ReadDTCExtDataRecordByRecordNumber")
+        payload = resp[3:]
+        entries: List[DtcExtDataByRecordEntry] = []
+        complete = True
+        if length is not None:
+            size = 4 + length
+            for i in range(0, len(payload), size):
+                chunk = payload[i:i + size]
+                if len(chunk) != size:
+                    complete = False
+                    break
+                entries.append(DtcExtDataByRecordEntry(
+                    int.from_bytes(chunk[0:3], "big"), chunk[3], bytes(chunk[4:])))
+        elif payload:
+            complete = False          # the record length is not on the wire
+        return DtcExtDataByRecordResponse(
+            raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending,
+            record_number=resp[2] if len(resp) > 2 else record_number,
+            payload=bytes(payload), entries=entries, complete=complete)
+
+    async def read_dtc_extdata_supported(self, record_number: int) -> DtcResponse:
+        """0x19 0x1A reportSupportedDTCExtDataRecord: the DTCs that support
+        this extended-data record. Response ``59 1A availMask [recNo {DTC(3) status}*]``
+        (no recNo when no DTC supports it)."""
+        resp = await self._read_dtc_info(bytes([0x19, 0x1A, record_number]),
+                                         "ReadSupportedDTCExtDataRecord")
+        body = resp[4:]
+        dtcs = [DtcRecord(code=int.from_bytes(body[i:i + 3], "big"), status_mask=body[i + 3],
+                          description="") for i in range(0, len(body) - 3, 4)]
+        return DtcResponse(raw=resp, latency_ms=self._last_latency_ms,
+                           pending=self._last_pending, dtcs=dtcs)
+
+    # ── I/O control ──────────────────────────────────────────────────────────
+
+    async def io_control(self, did: int, param: int, data: bytes = b"") -> IoControlResponse:
+        """0x2F InputOutputControlByIdentifier.
+
+        ``param`` is the inputOutputControlParameter: 0x00 returnControlToECU,
+        0x01 resetToDefault, 0x02 freezeCurrentState, 0x03
+        shortTermAdjustment (``data`` = the controlState). No
+        controlEnableMaskRecord is sent. Returns the controlState the ECU
+        echoes after DID and parameter.
+        """
+        pdu = bytes([0x2F, (did >> 8) & 0xFF, did & 0xFF, param & 0xFF]) + bytes(data)
+        resp = await self._request(pdu)
+        if resp[0] != 0x6F or resp[1:3] != pdu[1:3]:
+            raise TransportError(f"InputOutputControl response: expected 6F {pdu[1:3].hex(' ')}, "
+                                 f"got {resp[:3].hex(' ')}")
+        return IoControlResponse(raw=resp, latency_ms=self._last_latency_ms,
+                                 pending=self._last_pending, did=did,
+                                 param=resp[3] if len(resp) > 3 else param,
+                                 control_state=bytes(resp[4:]))
 
     # ── Routines ─────────────────────────────────────────────────────────────
 
@@ -1335,6 +1570,27 @@ class SyncUdsTester:
 
     def read_dtcs_permanent(self) -> DtcResponse:
         return self._run(self._async_tester.read_dtcs_permanent())
+
+    def read_dtc_snapshot_ids(self) -> DtcSnapshotIdResponse:
+        return self._run(self._async_tester.read_dtc_snapshot_ids())
+
+    def read_dtc_snapshot(self, code: int, record_number: int = 0xFF,
+                          did_lengths: Optional[Dict[int, int]] = None) -> DtcDataResponse:
+        return self._run(self._async_tester.read_dtc_snapshot(code, record_number, did_lengths))
+
+    def read_dtc_extdata(self, code: int, record_number: int = 0xFF,
+                         record_lengths: Optional[Dict[int, int]] = None) -> DtcDataResponse:
+        return self._run(self._async_tester.read_dtc_extdata(code, record_number, record_lengths))
+
+    def read_dtc_extdata_by_record(self, record_number: int,
+                                   length: Optional[int] = None) -> DtcExtDataByRecordResponse:
+        return self._run(self._async_tester.read_dtc_extdata_by_record(record_number, length))
+
+    def read_dtc_extdata_supported(self, record_number: int) -> DtcResponse:
+        return self._run(self._async_tester.read_dtc_extdata_supported(record_number))
+
+    def io_control(self, did: int, param: int, data: bytes = b"") -> IoControlResponse:
+        return self._run(self._async_tester.io_control(did, param, data))
 
     def routine_control(
         self,

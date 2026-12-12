@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Xaloqi
+#
+# Behaviour-suite profile: Xaloqi EDS, examples/basic_ecu, native_sim on a
+# host SocketCAN interface. Every value below is read from the sample's own
+# configuration at the tag named in `tested`, not chosen to pass a check.
+profile_version: 1
+stack: Xaloqi EDS
+sample: examples/basic_ecu (native_sim, boards/native_sim/native_sim_realcan.{conf,overlay}, -DDIAG_BENCH_SLOW_ROUTINE=ON)
+tested: v1.33.1
+notes: >
+  Build: west build -b native_sim EDS/examples/basic_ecu -- -DDIAG_SKIP_CODEGEN=ON
+  -DEXTRA_CONF_FILE=EDS/boards/native_sim/native_sim_realcan.conf
+  -DDTC_OVERLAY_FILE=EDS/boards/native_sim/native_sim_realcan.overlay
+  -DDIAG_BENCH_SLOW_ROUTINE=ON. That option (examples/basic_ecu/CMakeLists.txt) only adds
+  RoutineControl 0xF0F0, which answers responsePending; the 0x78 check needs it and
+  no other check touches it. Without it, set `pending` aside (the check is then
+  not configured).
+  basic_ecu listens on 0x7DF as its normal request ID and on 0x7E0 for physical
+  requests; it configures no separate functional request ID
+  (GEN_CAN_FUNCTIONAL_RX_ID = 0), so functional-addressing checks are not configured.
+  ECUReset ends the native_sim process. Security-access attempt counters persist
+  in the sample's NVM file: start each run from a fresh working directory.
+
+addressing:
+  physical_request_id: 0x7E0
+  response_id: 0x7E8
+
+sessions:
+  default: 0x01
+  non_default: [0x03, 0x02]             # extended, programming (safetySystem is opt-in, off in basic_ecu)
+  s3_ms: 5000                            # timing.s3_server_timeout_ms in diagnostics_config.yaml
+  default_refused_sid: 0x85              # ControlDTCSetting: not served in the default session
+  probe:                                 # DID 0xF187 has min_session: extended
+    request: "22 F1 87"
+    in_default: "7F 22 31"
+    in_non_default: "62 F1 87"
+
+timing:                                  # diagnostics_config.yaml timing:
+  p2_ms: 25
+  p2_star_ms: 5000
+
+absent:
+  sid: 0xBA                              # a system-supplier-specific SID basic_ecu does not serve
+  did: 0x0001
+
+did:
+  id: 0xF190
+
+security:
+  level: 0x01
+  session: 0x03                          # SecurityAccess is not served in the default session
+  key_function: "keys/eds_placeholder_cmac.py:key"
+  key_params:
+    # basic_ecu runs with the public placeholder level keys of core/uds_security_algo.c
+    # (CONFIG_DIAG_PLACEHOLDER_KEYS_ONLY=y). Never a production key.
+    level_key: "000102030405060708090A0B0C0D0E0F"
+  max_attempts: 3                        # UDS_SECURITY_MAX_ATTEMPTS
+  delay_ms: 10000                        # UDS_SECURITY_LOCKOUT_MS
+
+dtcs:
+  codes: [0xC00100, 0xC00200]
+  availability_mask: 0xFF                # EDS default; basic_ecu configures none
+  clear_session: 0x03                    # EDS's default access table serves 0x14 outside default only (core/uds_access_table.c)
+
+pending:                                 # bench RID 0xF0F0: 3 steps of 50 ms (platform/zephyr/bench_slow_routine.c)
+  request: "31 01 F0 F0 03 05"
+  final_response: "71 01 F0 F0"
+  session: 0x03
+
+reset:
+  sub_function: 0x01
+  returns_after_reset: false             # ECUReset ends the native_sim process

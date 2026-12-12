@@ -1,0 +1,86 @@
+# Xaloqi EDS#388: DTC snapshot / extended-data records survive a power cut.
+#
+# Against EDS examples/bms_ecu on native_sim, built with
+# boards/native_sim/native_sim_nvs.conf (NVM in ./flash.bin). Merge the ECU's
+# diagnostics_config.yaml with --config: the runner takes the DID and record
+# lengths from it to split 0x19 0x04 / 0x06 answers into records.
+#
+#   job capture          set DTC 0xD10100 (routine 0xBBF0), read 0x03/0x04/0x06/0x16/0x1A
+#   (kill the ECU process, SIGKILL, and start it again in the same directory)
+#   job after_power_cut  the same records, then 14 FF FF FF clears them
+#
+# run_records_power_cut.sh does the three steps. Values: src/bms_sim.c boot
+# pack (357 120 mV, 0 A, 25 degC, 50 %), cell group 1 at 12 x 4 300 mV.
+
+jobs:
+  capture:
+    description: Raise 0xD10100 and read its records
+    timeout_ms: 20000
+    on_failure: abort
+    steps:
+      - action: session
+        value: extended
+      - action: read_dtc_snapshot           # 0x04 before any failure: no record
+        dtc: "0xD10100"
+        record_count: 0
+      - action: routine                     # cell group 1 over the OV threshold
+        id: "0xBBF0"
+        sub_fn: start
+      - action: delay                       # the example's monitor runs every 100 ms
+        ms: 500
+      - action: read_dtc_snapshot           # 0x03: (D10100, 01) and (D10100, 02)
+        record_count: 2
+      - action: read_dtc_snapshot           # 0x04 all records
+        dtc: "0xD10100"
+        record_count: 2
+        save_as: snapshot
+      - action: assert
+        variable: snapshot
+        contains: "DB0000057300"            # pack voltage 357 120 mV
+      - action: assert
+        variable: snapshot
+        contains: "DC01C990"                # cell group 1 at 51 600 mV
+      - action: read_dtc_extdata            # 0x06: counter 1, group 1
+        dtc: "0xD10100"
+        record_count: 2
+        save_as: extdata
+      - action: assert
+        variable: extdata
+        contains: "01011001"
+      - action: read_dtc_extdata            # 0x16: the DTCs with a counter stored
+        record: "0x01"
+        record_count: 1
+      - action: read_dtc_extdata            # 0x1A: the DTCs that support record 0x10
+        record: "0x10"
+        supported: true
+        record_count: 2
+      - action: delay                       # > the DTC mirror's 1 s flush interval
+        ms: 2000
+
+  after_power_cut:
+    description: The records after a kill and restart, then cleared
+    timeout_ms: 20000
+    on_failure: abort
+    steps:
+      - action: read_dtc_snapshot
+        record_count: 2
+      - action: read_dtc_snapshot
+        dtc: "0xD10100"
+        record_count: 2
+        save_as: snapshot
+      - action: assert
+        variable: snapshot
+        contains: "DC01C990"
+      - action: read_dtc_extdata
+        dtc: "0xD10100"
+        record_count: 2
+        save_as: extdata
+      - action: assert
+        variable: extdata
+        contains: "01011001"
+      - action: clear_dtc                   # allowed in the default session (EDS#724)
+      - action: read_dtc_snapshot
+        record_count: 0
+      - action: read_dtc_extdata
+        dtc: "0xD10100"
+        record_count: 0

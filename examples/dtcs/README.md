@@ -149,3 +149,33 @@ interface. On hardware with stored faults the reads return real codes, and
 
 - [`../negative_responses/`](../negative_responses/) — asserting rejections correctly
 - [`../github_actions/`](../github_actions/) — run this campaign in CI
+
+## DTC records and I/O control against an EDS ECU
+
+Two more campaigns run against EDS examples on `native_sim` (SocketCAN), not the
+virtual ECU, which keeps no DTC records and has no I/O control:
+
+- `records_power_cut.yaml` — EDS `examples/bms_ecu` built with
+  `boards/native_sim/native_sim_nvs.conf`. Job `capture` sets DTC 0xD10100 (the
+  example's routine 0xBBF0) and reads 0x19 0x03 / 0x04 / 0x06 / 0x16 / 0x1A; the
+  ECU is then killed (a power cut) and started again in the same directory; job
+  `after_power_cut` reads the same records and clears them. Pass the ECU's
+  `diagnostics_config.yaml` with `--config`: record lengths come from it.
+
+  ```bash
+  unshare -rn sh -c 'ip link add zcan0 type vcan && ip link set zcan0 up &&
+    core/examples/dtcs/run_records_power_cut.sh <eds>/build/zephyr/zephyr.exe \
+        <eds>/examples/bms_ecu/diagnostics_config.yaml zcan0'
+  ```
+
+- `io_control_s3.yaml` — EDS `examples/robot_joint_controller_ecu`: 0x2F holds
+  DID 0xA020 released, the S3 timer runs out, the ECU has handed control back.
+  Needs `--no-keepalive` (otherwise the step after the delay fails: the session
+  never ended).
+
+  ```bash
+  testlab-run --config <eds>/examples/robot_joint_controller_ecu/diagnostics_config.yaml \
+      --campaign core/examples/dtcs/io_control_s3.yaml --interface zcan0 --timeout 1.0 \
+      --no-keepalive --job io_control_s3
+  ```
+

@@ -113,7 +113,7 @@ except ImportError as _e:
 # Version
 # ---------------------------------------------------------------------------
 
-RUNNER_VERSION      = "1.5.14"
+RUNNER_VERSION      = "1.5.15"
 JSON_SCHEMA_VERSION = 1
 
 
@@ -208,17 +208,27 @@ ROUTINE_SUB_FN_MAP = {
     "results":        RoutineControl.REQUEST_RESULT,
 }
 
-# The 22 built-in (free) actions. SOME/IP and SOVD actions are registered by
+# The 25 built-in (free) actions. SOME/IP and SOVD actions are registered by
 # xaloqi-tester-pro through the xaloqi_tester.runner_actions entry-point group.
 VALID_ACTIONS = frozenset({
     "session", "security_access", "read_did", "write_did",
     "read_memory_by_address", "write_memory_by_address",
     "read_dtc", "clear_dtc", "read_dtc_fault_counter", "read_dtc_permanent",
+    "read_dtc_snapshot", "read_dtc_extdata", "io_control",
     "routine", "request_download", "request_upload",
     "transfer_data", "request_transfer_exit", "ecu_reset",
     "tester_present", "delay", "assert", "foreach_did",
     "authenticate", "deauthenticate",
 })
+
+# 0x2F inputOutputControlParameter names for the `io_control` action
+# (ISO 14229-1:2026 clause 12.2). A byte value is accepted as well.
+IO_CONTROL_PARAMS = {
+    "return_control_to_ecu": 0x00,
+    "reset_to_default":      0x01,
+    "freeze_current_state":  0x02,
+    "short_term_adjustment": 0x03,
+}
 
 # 0x29 `authenticate` modes. normal: one exchange. replay: a valid exchange,
 # then the same proof again (the ECU must refuse it). stale_challenge: two
@@ -353,6 +363,9 @@ ACTION_STEP_KEYS: Dict[str, frozenset] = {
     "clear_dtc":               frozenset({"group"}),
     "read_dtc_fault_counter":  frozenset({"save_as"}),
     "read_dtc_permanent":      frozenset({"save_as", "dtc_count"}),
+    "read_dtc_snapshot":       frozenset({"dtc", "record", "save_as", "record_count"}),
+    "read_dtc_extdata":        frozenset({"dtc", "record", "supported", "save_as", "record_count"}),
+    "io_control":              frozenset({"did", "param", "data", "save_as"}),
     "routine":                 frozenset({"id", "sub_fn", "save_as"}),
     "request_download":        frozenset({"memory_address", "memory_size"}),
     "request_upload":          frozenset({"memory_address", "memory_size"}),
@@ -473,6 +486,26 @@ def validate_job_schema(
                         f"{job_name}.steps[{i}] (routine): 'sub_fn' must be one of "
                         f"{sorted(ROUTINE_SUB_FN_MAP)}, got '{sub_fn}'"
                     )
+            elif action == "io_control":
+                if "did" not in step:
+                    errors.append(f"{job_name}.steps[{i}] (io_control): 'did' is required")
+                p = step.get("param", "short_term_adjustment")
+                if not (isinstance(p, str) and p in IO_CONTROL_PARAMS):
+                    try:
+                        _parse_byte(p)
+                    except (TypeError, ValueError):
+                        errors.append(
+                            f"{job_name}.steps[{i}] (io_control): 'param' must be one of "
+                            f"{sorted(IO_CONTROL_PARAMS)} or a byte, got {p!r}")
+            elif action == "read_dtc_extdata":
+                if "dtc" not in step and "record" not in step:
+                    errors.append(
+                        f"{job_name}.steps[{i}] (read_dtc_extdata): give 'dtc' (0x06) or "
+                        "'record' (0x16, or 0x1A with supported: true)")
+                if "dtc" in step and step.get("supported"):
+                    errors.append(
+                        f"{job_name}.steps[{i}] (read_dtc_extdata): 'supported' (0x1A) "
+                        "takes 'record', not 'dtc'")
         # Unknown / misspelled step keys (#4). A key the runner does not
         # consume used to be silently discarded, so a typo'd assertion
         # removed the assertion and the step still passed.
@@ -574,6 +607,14 @@ def _parse_hex(s: str) -> bytes:
     if s.startswith(("0x", "0X")):
         s = s[2:]
     return bytes.fromhex(s.replace(" ", ""))
+
+
+def _parse_byte(value: Any) -> int:
+    """A record number or parameter byte: int, or "0x01" / "1" as text."""
+    v = value if isinstance(value, int) and not isinstance(value, bool) else int(str(value), 0)
+    if not 0 <= v <= 0xFF:
+        raise ValueError(f"not a byte: {value!r}")
+    return v
 
 
 def _did_int(did_str: str) -> int:
@@ -765,6 +806,9 @@ class CampaignExecutor:
             "clear_dtc":             self._step_clear_dtc,
             "read_dtc_fault_counter": self._step_read_dtc_fault_counter,
             "read_dtc_permanent":    self._step_read_dtc_permanent,
+            "read_dtc_snapshot":     self._step_read_dtc_snapshot,
+            "read_dtc_extdata":      self._step_read_dtc_extdata,
+            "io_control":            self._step_io_control,
             "routine":               self._step_routine,
             "request_download":      self._step_request_download,
             "request_upload":        self._step_request_upload,
@@ -1174,6 +1218,168 @@ class CampaignExecutor:
                 success=False, nrc=e.nrc, nrc_name=e.name, error=str(e),
             )
 
+    # ── [Xaloqi/EDS#388] DTC records and [Xaloqi/EDS#654] I/O control ─────────
+
+    def _config_did_lengths(self) -> Dict[int, int]:
+        """DID -> data_length from the merged diagnostics_config, for 0x04."""
+        out: Dict[int, int] = {}
+        for d in self.config.get("dids") or []:
+            try:
+                out[_did_int(str(d["id"]))] = int(d.get("data_length", 1))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+    def _config_extdata_lengths(self) -> Dict[int, int]:
+        """Record number -> data bytes from the merged dtc_extended_data."""
+        out: Dict[int, int] = {}
+        for e in self.config.get("dtc_extended_data") or []:
+            try:
+                rec = int(str(e["record_number"]), 0)
+                out[rec] = 1 if e.get("content") == "occurrence_counter" else int(e["length"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+    def _record_count_result(self, action: str, params: dict, count: Optional[int],
+                             expect: Optional[int], raw: bytes, save_as: Optional[str],
+                             note: Optional[str] = None) -> StepResult:
+        mismatch = expect is not None and count != expect
+        error = None
+        if mismatch:
+            error = (f"Expected {expect} record(s), ECU reported "
+                     + (f"{count}" if count is not None else "records whose lengths are unknown"))
+        elif note:
+            params["note"] = note
+        return StepResult(index=0, action=action, params=params, success=not mismatch,
+                          response_pdu=_hex(raw), saved_var=save_as, error=error)
+
+    async def _step_read_dtc_snapshot(self, step: dict, index: int) -> StepResult:
+        """0x19 0x03 without `dtc`; 0x19 0x04 with `dtc` (`record`, default 0xFF).
+
+        `save_as` keeps the response (0x03) or the record bytes after
+        DTCAndStatusRecord (0x04: empty when nothing is stored, so
+        `assert length: 0` checks that). `record_count` asserts the number of
+        (DTC, record) pairs (0x03) or records (0x04)."""
+        save_as = step.get("save_as")
+        expect = step.get("record_count")
+        tester = self._resolve_tester(step)
+        try:
+            if "dtc" not in step:
+                resp = await tester.read_dtc_snapshot_ids()
+                if save_as:
+                    self.variables[save_as] = resp.raw
+                params = {"records": [f"0x{r.code:06X}/0x{r.record_number:02X}" for r in resp.records]}
+                res = self._record_count_result("read_dtc_snapshot", params, len(resp.records),
+                                                expect, resp.raw, save_as)
+            else:
+                code = int(str(step["dtc"]), 16) if isinstance(step["dtc"], str) else int(step["dtc"])
+                rec = _parse_byte(step.get("record", 0xFF))
+                resp = await tester.read_dtc_snapshot(code, rec, self._config_did_lengths())
+                if save_as:
+                    self.variables[save_as] = resp.payload
+                params = {
+                    "dtc": f"0x{resp.code:06X}", "record": f"0x{rec:02X}",
+                    "status": f"0x{resp.status_mask:02X}",
+                    "records": {f"0x{r.record_number:02X}":
+                                ({f"0x{d:04X}": v.hex() for d, v in r.dids.items()}
+                                 if r.dids is not None else r.data.hex())
+                                for r in resp.records},
+                }
+                res = self._record_count_result(
+                    "read_dtc_snapshot", params, len(resp.records) if resp.complete else None,
+                    expect, resp.raw, save_as,
+                    None if resp.complete else "DID lengths unknown: records not split "
+                                               "(merge the ECU's diagnostics_config.yaml)")
+            res.index = index
+            return res
+        except NrcError as e:
+            return StepResult(index=index, action="read_dtc_snapshot", params={},
+                              success=False, nrc=e.nrc, nrc_name=e.name, error=str(e))
+
+    async def _step_read_dtc_extdata(self, step: dict, index: int) -> StepResult:
+        """0x19 0x06 with `dtc` (`record`, default 0xFF); 0x1A with
+        `supported: true` and `record`; otherwise 0x16 with `record`.
+
+        `save_as` keeps the record bytes after DTCAndStatusRecord (0x06), the
+        entries after the echoed record number (0x16) or the response (0x1A).
+        `record_count` asserts records (0x06), DTCs (0x16, 0x1A)."""
+        save_as = step.get("save_as")
+        expect = step.get("record_count")
+        tester = self._resolve_tester(step)
+        lengths = self._config_extdata_lengths()
+        try:
+            if "dtc" in step:
+                code = int(str(step["dtc"]), 16) if isinstance(step["dtc"], str) else int(step["dtc"])
+                rec = _parse_byte(step.get("record", 0xFF))
+                resp = await tester.read_dtc_extdata(code, rec, lengths)
+                if save_as:
+                    self.variables[save_as] = resp.payload
+                params = {"sub_fn": "0x06", "dtc": f"0x{resp.code:06X}", "record": f"0x{rec:02X}",
+                          "status": f"0x{resp.status_mask:02X}",
+                          "records": {f"0x{r.record_number:02X}": r.data.hex() for r in resp.records}}
+                count = len(resp.records) if resp.complete else None
+            elif "record" not in step:
+                return StepResult(index=index, action="read_dtc_extdata", params={}, success=False,
+                                  error="read_dtc_extdata needs 'dtc' (0x06) or 'record' "
+                                        "(0x16, or 0x1A with supported: true)")
+            elif step.get("supported"):
+                rec = _parse_byte(step["record"])
+                resp = await tester.read_dtc_extdata_supported(rec)
+                if save_as:
+                    self.variables[save_as] = resp.raw
+                params = {"sub_fn": "0x1A", "record": f"0x{rec:02X}",
+                          "dtcs": [f"0x{d.code:06X}" for d in resp.dtcs]}
+                count = len(resp.dtcs)
+            else:
+                rec = _parse_byte(step["record"])
+                resp = await tester.read_dtc_extdata_by_record(rec, lengths.get(rec))
+                if save_as:
+                    self.variables[save_as] = resp.payload
+                params = {"sub_fn": "0x16", "record": f"0x{rec:02X}",
+                          "entries": {f"0x{e.code:06X}": e.data.hex() for e in resp.entries}}
+                count = len(resp.entries) if resp.complete else None
+            res = self._record_count_result(
+                "read_dtc_extdata", params, count, expect, resp.raw, save_as,
+                None if count is not None else "record lengths unknown: not split "
+                                               "(merge the ECU's diagnostics_config.yaml)")
+            res.index = index
+            return res
+        except NrcError as e:
+            return StepResult(index=index, action="read_dtc_extdata", params={},
+                              success=False, nrc=e.nrc, nrc_name=e.name, error=str(e))
+
+    async def _step_io_control(self, step: dict, index: int) -> StepResult:
+        """0x2F InputOutputControlByIdentifier: `did`, `param` (a name of
+        IO_CONTROL_PARAMS or a byte), `data` (controlState, hex or ${var}).
+        `save_as` keeps the controlState the ECU echoes."""
+        did_str = str(step.get("did", ""))
+        save_as = step.get("save_as")
+        param_raw = step.get("param", "short_term_adjustment")
+        param = IO_CONTROL_PARAMS.get(param_raw) if isinstance(param_raw, str) else None
+        if param is None:
+            try:
+                param = _parse_byte(param_raw)
+            except (TypeError, ValueError):
+                return StepResult(index=index, action="io_control",
+                                  params={"did": did_str, "param": param_raw}, success=False,
+                                  error=f"io_control param must be one of "
+                                        f"{sorted(IO_CONTROL_PARAMS)} or a byte, got {param_raw!r}")
+        data_raw = step.get("data", "")
+        resolved = interpolate(data_raw, self.variables) if data_raw != "" else b""
+        data = resolved if isinstance(resolved, bytes) else _parse_hex(str(resolved))
+        params = {"did": did_str, "param": f"0x{param:02X}", "data": data.hex()}
+        try:
+            resp = await self._resolve_tester(step).io_control(_did_int(did_str), param, data)
+            if save_as:
+                self.variables[save_as] = resp.control_state
+            params["control_state"] = resp.control_state.hex()
+            return StepResult(index=index, action="io_control", params=params, success=True,
+                              response_pdu=_hex(resp.raw), saved_var=save_as)
+        except NrcError as e:
+            return StepResult(index=index, action="io_control", params=params,
+                              success=False, nrc=e.nrc, nrc_name=e.name, error=str(e))
+
     async def _step_routine(self, step: dict, index: int) -> StepResult:
         rid_str  = step.get("id", "0xFF00")
         sub_fn   = step.get("sub_fn", "start")
@@ -1521,6 +1727,7 @@ async def run_campaign(
     someip_host_override: Optional[str] = None,
     shared_ecu_state: bool = False,
     sim_from_config: bool = False,
+    keepalive: bool = True,
 ) -> List[JobResult]:
     """Run one or more jobs and return all JobResults.
 
@@ -1532,6 +1739,10 @@ async def run_campaign(
     sim_from_config (virtual mode only): build the simulated ECU's DIDs and
     routines from `config` (an EDS diagnostics_config.yaml) instead of the
     built-in set, so per-DID and per-routine rules apply (TestLab#95).
+
+    keepalive (real interfaces): send TesterPresent every 2 s (default). False
+    lets the ECU's S3 timer run out during a `delay` step, e.g. to check what
+    the ECU does when the session times out (Xaloqi/EDS#654).
     """
 
     if virtual:
@@ -1582,7 +1793,7 @@ async def run_campaign(
         # tester.rx_id = ECU tx_id, tester.tx_id = ECU rx_id
         async with UdsTester(
             interface, rx_id=tx_id, tx_id=rx_id,
-            timeout=timeout, keepalive=True, verbose=verbose,
+            timeout=timeout, keepalive=keepalive, verbose=verbose,
         ) as tester:
             results = []
             for job_name in jobs_to_run:
@@ -1643,6 +1854,9 @@ def main() -> int:
                         help="UDS response timeout in seconds (default: 0.15)")
     parser.add_argument("--verbose",  action="store_true",
                         help="Log every CAN frame")
+    parser.add_argument("--no-keepalive", action="store_true",
+                        help="Do not send TesterPresent in the background (real "
+                             "interfaces), so a delay step can let the S3 timer expire")
     parser.add_argument("--json",     default=None, metavar="OUTPUT",
                         help="Write JSON results to this file")
     parser.add_argument("--rtos",     default=None, metavar="A,B",
@@ -1904,6 +2118,7 @@ def main() -> int:
             someip_host_override=args.someip_host,
             shared_ecu_state=args.shared_ecu_state,
             sim_from_config=args.sim_from_config,
+            keepalive=not args.no_keepalive,
         ))
     except TransportError as exc:
         # e.g. a real-hardware run without xaloqi-tester-pro installed

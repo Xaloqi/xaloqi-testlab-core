@@ -321,9 +321,9 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
                 resp += code.to_bytes(3, "big") + bytes([sm])
             return bytes(resp)
 
-        if sub == 0x0B:
+        if sub == 0x14:
             # reportDTCFaultDetectionCounter — no availabilityMask in response
-            resp = bytearray([0x59, 0x0B])
+            resp = bytearray([0x59, 0x14])
             for code, status in state.dtcs:
                 if status & 0x01:           # testFailed — skip confirmed DTCs
                     continue
@@ -333,9 +333,9 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
                 resp += code.to_bytes(3, "big") + bytes([counter])
             return bytes(resp)
 
-        if sub == 0x19:
+        if sub == 0x15:
             # reportDTCWithPermanentStatus — same layout as 0x02
-            resp = bytearray([0x59, 0x19, 0xFF])  # 0xFF = availability mask
+            resp = bytearray([0x59, 0x15, 0xFF])  # 0xFF = availability mask
             for code, status in state.dtcs:
                 if code in state.permanent_dtcs:
                     resp += code.to_bytes(3, "big") + bytes([status])

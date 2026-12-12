@@ -142,3 +142,105 @@ can catch (byte sequences that exist as C literals in both places). It
 cannot, and does not claim to, validate the editorial decision of *which*
 vectors were ported, reimagined, or disclosed as not-portable — that's
 reviewed by reading each vector's `description`, same as any other code.
+
+## Behaviour suite (layer 2): ISO 14229-1 behaviour, per-stack profiles
+
+The suites above check bytes. The `behaviour` suite checks what a server
+*does*: session transitions and S3, the order of its negative responses,
+suppressPosRspMsgIndicationBit, silence to functional requests, TesterPresent.
+Each check drives a short exchange and judges every answer.
+
+```bash
+python3 -m xaloqi.tester.conformance behaviour --list
+python3 -m xaloqi.tester.conformance behaviour --profile my_stack.yaml --interface vcan0
+python3 -m xaloqi.tester.conformance behaviour --profile my_stack.yaml --interface vcan0 \
+    --check BEH-SES-02 --json report.json
+```
+
+### The profile: no stack's data is built in
+
+Every stack-specific fact comes from a YAML **profile** of one named, pinned
+server configuration: its addresses, the sessions it offers and how to tell
+them apart, a DID it serves, a security level and the key function that
+answers its seeds, the DTCs it holds, the timing it declares. A field a check
+needs and the profile leaves out makes that check **not configured**, never
+a failure. `core/examples/conformance_profiles/` (in a clone of this
+repository) holds a profile for Xaloqi EDS `examples/basic_ecu`; each profile
+names the version it was written against and says where each value comes from. A project's own
+profile of its stack takes precedence over one written by anyone else.
+
+```yaml
+profile_version: 1
+stack: my stack
+sample: examples/server            # the configuration this profile describes
+tested: v1.2.3 (abc1234)
+addressing: {physical_request_id: 0x7E0, response_id: 0x7E8, functional_request_id: 0x7DF}
+sessions:
+  served: true                     # false: the configuration does not serve 0x10
+  default: 0x01
+  non_default: [0x03, 0x02]        # entered from default; the first is used by S3 checks
+  s3_ms: 5000
+  default_refused_sid: 0x85        # served, but not in the default session
+  probe:                           # tells the default session from non_default[0]
+    request: "22 F1 87"
+    in_default: "7F 22 31"         # byte prefixes
+    in_non_default: "62 F1 87"
+timing: {p2_ms: 50, p2_star_ms: 5000, tolerance_ms: 20}   # tolerance: tester + bus allowance
+absent: {sid: 0xBA, did: 0x1234}   # identifiers the configuration does not serve
+did: {id: 0xF190}
+security:
+  level: 0x01                      # the requestSeed sub-function
+  session: 0x03
+  key_function: "keys/my_key.py:key"   # or "package.module:key"
+  key_params: {secret_file: "${PROFILE_DIR}/key.bin"}   # ${VAR} from the environment
+  max_attempts: 3
+  delay_ms: 10000
+dtcs:
+  codes: [0xC00100]
+  availability_mask: 0xFF
+  clear_session: 0x03              # where 0x14 is served, if not in default
+  retested_after_clear: []         # DTCs a monitor sets again at once
+pending:                           # a request answered with 0x78 before its final response
+  request: "31 01 F0 F0"
+  final_response: "71 01 F0 F0"    # prefix
+  session: 0x03
+reset: {sub_function: 0x01, returns_after_reset: true, recovery_ms: 1000}
+not_applicable: {BEH-XXX-01: "why this check does not apply"}
+```
+
+The key function is the profile's own code: `key(level, seed, **key_params)
+-> bytes`. No security algorithm is built into this package.
+
+### What a behaviour result asserts
+
+| Result | Meaning |
+|---|---|
+| pass | every step was answered as the cited clause asks |
+| fail | a step was not; the report names the step, the bytes sent, expected and received, the transcript, and the command that reproduces it |
+| not configured | the profile does not declare what the check needs: this configuration does not offer it |
+| not applicable | the profile says, with its reason, that the check does not apply |
+
+Every check cites the ISO 14229-1 clause it tests and summarises, in our own
+words, what that clause asks (`--list` prints both). The summary is our
+reading; the clause is the authority, and a check can be disputed by
+pointing at it. A result describes **the observed behaviour of the named,
+pinned configuration in the profile**, never what a stack "can" or "cannot"
+do: another configuration of the same stack may answer differently.
+
+**Security-relevant results are withheld unless you ask for them.** A check
+marked security-relevant prints `WITHHELD` in place of pass or fail, and
+leaves both out of the exit code and the JSON, unless you pass `--private`.
+Keep `--private` output out of public logs: report a security failure to the
+stack's maintainers privately, not in an issue.
+
+**The security-access checks start from a locked level with no failed
+attempts.** Run against one long-lived target, a check can inherit an
+earlier check's unlock or delay. A check that finds its starting state wrong
+reports `precondition not met` instead of judging the target. For a strict
+result, run each check alone against a fresh target: every reproduce command
+does exactly that.
+
+Checks that reset the server run last. A native_sim target that ends on
+ECUReset needs a fresh process for the next run, and a stack that keeps
+security-access attempt counters in non-volatile memory should start each run
+from fresh state.

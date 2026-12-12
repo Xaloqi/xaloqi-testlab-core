@@ -208,17 +208,17 @@ async def test_sync_wrapper_session():
 
 
 # ---------------------------------------------------------------------------
-# 0x19/0x0B reportDTCFaultDetectionCounter
+# 0x19/0x14 reportDTCFaultDetectionCounter
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_read_dtcs_fault_counter_empty():
-    """0x0B — ECU returns no records: response [0x59, 0x0B]."""
+    """0x14 — ECU returns no records: response [0x59, 0x14]."""
     tester_bus, ecu_bus = VirtualBus.pair("test_fdc_empty")
     stop = asyncio.Event()
 
     responses = {
-        bytes([0x19, 0x0B]): bytes([0x59, 0x0B]),
+        bytes([0x19, 0x14]): bytes([0x59, 0x14]),
     }
     ecu_task = asyncio.create_task(simple_ecu(ecu_bus, responses, stop))
     try:
@@ -227,7 +227,7 @@ async def test_read_dtcs_fault_counter_empty():
             assert isinstance(resp, FaultDetectionCounterResponse)
             assert resp.records == []
             assert resp.raw[0] == 0x59
-            assert resp.raw[1] == 0x0B
+            assert resp.raw[1] == 0x14
     finally:
         stop.set()
         ecu_task.cancel()
@@ -239,20 +239,20 @@ async def test_read_dtcs_fault_counter_empty():
 
 @pytest.mark.asyncio
 async def test_read_dtcs_fault_counter_two_records():
-    """0x0B — ECU returns two pre-confirmed DTCs with their counter values.
+    """0x14 — ECU returns two pre-confirmed DTCs with their counter values.
 
-    Response: [0x59, 0x0B, 0xC0, 0x01, 0x00, 0x1E, 0xC0, 0x02, 0x00, 0x05]
+    Response: [0x59, 0x14, 0xC0, 0x01, 0x00, 0x1E, 0xC0, 0x02, 0x00, 0x05]
     No DTCStatusAvailabilityMask byte — records start at byte 2.
     """
     tester_bus, ecu_bus = VirtualBus.pair("test_fdc_two")
     stop = asyncio.Event()
 
     response_pdu = bytes([
-        0x59, 0x0B,
+        0x59, 0x14,
         0xC0, 0x01, 0x00, 0x1E,   # DTC 0xC00100, counter=30
         0xC0, 0x02, 0x00, 0x05,   # DTC 0xC00200, counter=5
     ])
-    responses = {bytes([0x19, 0x0B]): response_pdu}
+    responses = {bytes([0x19, 0x14]): response_pdu}
     ecu_task = asyncio.create_task(simple_ecu(ecu_bus, responses, stop))
     try:
         async with UdsTester(tester_bus, rx_id=0x7E8, tx_id=0x7DF, keepalive=False) as ecu:
@@ -271,11 +271,11 @@ async def test_read_dtcs_fault_counter_two_records():
 
 @pytest.mark.asyncio
 async def test_read_dtcs_fault_counter_nrc():
-    """0x0B — NRC 0x22 (conditionsNotCorrect) raises NrcError."""
+    """0x14 — NRC 0x22 (conditionsNotCorrect) raises NrcError."""
     tester_bus, ecu_bus = VirtualBus.pair("test_fdc_nrc")
     stop = asyncio.Event()
 
-    responses = {bytes([0x19, 0x0B]): bytes([0x7F, 0x19, 0x22])}
+    responses = {bytes([0x19, 0x14]): bytes([0x7F, 0x19, 0x22])}
     ecu_task = asyncio.create_task(simple_ecu(ecu_bus, responses, stop))
     try:
         async with UdsTester(tester_bus, rx_id=0x7E8, tx_id=0x7DF, keepalive=False) as ecu:
@@ -292,17 +292,17 @@ async def test_read_dtcs_fault_counter_nrc():
 
 
 # ---------------------------------------------------------------------------
-# 0x19/0x19 reportDTCWithPermanentStatus
+# 0x19/0x15 reportDTCWithPermanentStatus
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_read_dtcs_permanent_empty():
-    """0x19 — ECU returns no permanent DTCs: [0x59, 0x19, 0xFF]."""
+    """0x15 — ECU returns no permanent DTCs: [0x59, 0x15, 0xFF]."""
     tester_bus, ecu_bus = VirtualBus.pair("test_perm_empty")
     stop = asyncio.Event()
 
     responses = {
-        bytes([0x19, 0x19]): bytes([0x59, 0x19, 0xFF]),
+        bytes([0x19, 0x15]): bytes([0x59, 0x15, 0xFF]),
     }
     ecu_task = asyncio.create_task(simple_ecu(ecu_bus, responses, stop))
     try:
@@ -311,7 +311,7 @@ async def test_read_dtcs_permanent_empty():
             assert isinstance(resp, DtcResponse)
             assert resp.dtcs == []
             assert resp.raw[0] == 0x59
-            assert resp.raw[1] == 0x19
+            assert resp.raw[1] == 0x15
             assert resp.raw[2] == 0xFF   # availability mask
     finally:
         stop.set()
@@ -324,19 +324,19 @@ async def test_read_dtcs_permanent_empty():
 
 @pytest.mark.asyncio
 async def test_read_dtcs_permanent_one_record():
-    """0x19 — ECU returns one permanent DTC with its status byte.
+    """0x15 — ECU returns one permanent DTC with its status byte.
 
-    Response: [0x59, 0x19, 0xFF, 0xC0, 0x03, 0x00, 0x09]
+    Response: [0x59, 0x15, 0xFF, 0xC0, 0x03, 0x00, 0x09]
     Availability mask at byte 2; records start at byte 3 (same layout as 0x02).
     """
     tester_bus, ecu_bus = VirtualBus.pair("test_perm_one")
     stop = asyncio.Event()
 
     response_pdu = bytes([
-        0x59, 0x19, 0xFF,
+        0x59, 0x15, 0xFF,
         0xC0, 0x03, 0x00, 0x09,   # DTC 0xC00300, status=0x09 (testFailed|confirmed)
     ])
-    responses = {bytes([0x19, 0x19]): response_pdu}
+    responses = {bytes([0x19, 0x15]): response_pdu}
     ecu_task = asyncio.create_task(simple_ecu(ecu_bus, responses, stop))
     try:
         async with UdsTester(tester_bus, rx_id=0x7E8, tx_id=0x7DF, keepalive=False) as ecu:
@@ -360,7 +360,7 @@ async def test_read_dtcs_permanent_nrc():
     tester_bus, ecu_bus = VirtualBus.pair("test_perm_nrc")
     stop = asyncio.Event()
 
-    responses = {bytes([0x19, 0x19]): bytes([0x7F, 0x19, 0x12])}
+    responses = {bytes([0x19, 0x15]): bytes([0x7F, 0x19, 0x12])}
     ecu_task = asyncio.create_task(simple_ecu(ecu_bus, responses, stop))
     try:
         async with UdsTester(tester_bus, rx_id=0x7E8, tx_id=0x7DF, keepalive=False) as ecu:
@@ -635,3 +635,43 @@ async def test_request_upload_nrc_raises():
             await ecu_task
         except asyncio.CancelledError:
             pass
+
+
+# ---------------------------------------------------------------------------
+# [TestLab#141] The simulator numbers the two reports as ISO 14229-1 does
+# ---------------------------------------------------------------------------
+
+def test_sim_serves_fault_counter_and_permanent_under_0x14_and_0x15():
+    from xaloqi import sim
+    state = sim.EcuState()
+    assert sim.handle_request(bytes([0x19, 0x14]), state, False)[:2] == bytes([0x59, 0x14])
+    assert sim.handle_request(bytes([0x19, 0x15]), state, False)[:3] == bytes([0x59, 0x15, 0xFF])
+    for other in (0x0B, 0x19):
+        assert sim.handle_request(bytes([0x19, other]), state, False) == bytes([0x7F, 0x19, 0x12])
+
+
+@pytest.mark.asyncio
+async def test_flow_control_goes_to_fc_id_not_functional_tx_id():
+    """A functional request is answered by a multi-frame PDU: the flow control
+    frame goes to the physical ID (fc_id), never to the functional tx_id (#144)."""
+    tester_bus, ecu_bus = VirtualBus.pair("test_fc_id")
+    answer = bytes([0x62, 0x00, 0x50]) + bytes(range(12))
+    frames = _engine.encode(answer)
+    assert len(frames) > 1
+
+    async def ecu():
+        await ecu_bus.recv(timeout=1.0)            # the functional request
+        await ecu_bus.send(0x7E8, frames[0])       # FF
+        fc = await ecu_bus.recv(timeout=1.0)
+        seen.append(fc[0] if fc else None)
+        for cf in frames[1:]:
+            await ecu_bus.send(0x7E8, cf)
+
+    seen: list = []
+    task = asyncio.create_task(ecu())
+    async with UdsTester(tester_bus, rx_id=0x7E8, tx_id=0x7DF, fc_id=0x7E0,
+                         keepalive=False) as t:
+        resp = await t.raw_exchange(bytes([0x22, 0x00, 0x50]), 1.0)
+    await task
+    assert resp == answer
+    assert seen == [0x7E0]

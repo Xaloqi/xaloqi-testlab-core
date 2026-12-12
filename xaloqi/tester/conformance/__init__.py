@@ -18,6 +18,8 @@ actually asserts and what it refuses to claim.
 """
 from .vectors import Suite, Vector, Step, load_suite
 from .runner import Report, VectorResult, run_isotp_suite, run_uds_sid_suite, run_doip_suite
+from .profile import Profile, ProfileError, load_profile
+from .behaviour import BehaviourReport, CheckResult, UdsTesterLink, run_behaviour_suite
 
 __all__ = [
     "Suite",
@@ -29,4 +31,11 @@ __all__ = [
     "run_isotp_suite",
     "run_uds_sid_suite",
     "run_doip_suite",
+    "Profile",
+    "ProfileError",
+    "load_profile",
+    "BehaviourReport",
+    "CheckResult",
+    "UdsTesterLink",
+    "run_behaviour_suite",
 ]

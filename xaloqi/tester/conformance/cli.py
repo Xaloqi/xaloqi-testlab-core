@@ -6,6 +6,7 @@ cli.py -- `python3 -m xaloqi.tester.conformance` entry point.
     python3 -m xaloqi.tester.conformance --suite isotp --interface vcan0 --can-id 0x7E0
     python3 -m xaloqi.tester.conformance --suite uds-sid --interface vcan0 --rx-id 0x7E8 --tx-id 0x7E0
     python3 -m xaloqi.tester.conformance --suite doip --host 192.0.2.10 --port 13400
+    python3 -m xaloqi.tester.conformance behaviour --profile my_stack.yaml --interface vcan0
 
 This is deliberately thin: it wires one of this module's own run_*_suite
 functions to a transport you point it at. The CAN suites use the python-can
@@ -19,6 +20,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
+import json
+import shlex
 import sys
 
 from .runner import DoipRawProbe, run_doip_suite, run_isotp_suite, run_uds_sid_suite
@@ -108,6 +111,50 @@ async def _run_doip(args: argparse.Namespace) -> int:
     return 0 if report.all_passed else 1
 
 
+def _behaviour_command(args: argparse.Namespace, check_id: str) -> str:
+    from .behaviour import check_by_id
+
+    parts = ["python3", "-m", "xaloqi.tester.conformance", "behaviour",
+             "--profile", args.profile, "--interface", args.interface, "--check", check_id]
+    if args.bindings_dir:
+        parts += ["--bindings-dir", str(args.bindings_dir)]
+    if check_by_id(check_id).security_relevant:
+        parts.append("--private")
+    return " ".join(shlex.quote(p) for p in parts)
+
+
+async def _run_behaviour(args: argparse.Namespace) -> int:
+    from .behaviour import UdsTesterLink, format_report, report_as_dict, run_behaviour_suite
+    from .profile import load_profile
+
+    profile = load_profile(args.profile)
+    bus = _can_bus_class(args.bindings_dir)(channel=args.interface)
+    try:
+        async with UdsTesterLink(bus, profile) as link:
+            report = await run_behaviour_suite(
+                link, profile, check_ids=args.check or None,
+                command=lambda cid: _behaviour_command(args, cid),
+            )
+    finally:
+        await bus.close()
+    print(format_report(report, private=args.private, verbose=args.verbose))
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as fh:
+            json.dump(report_as_dict(report, private=args.private), fh, indent=2)
+    return 0 if report.failed(private=args.private) == 0 else 1
+
+
+def _list_behaviour_checks() -> int:
+    from .behaviour import CHECKS
+
+    for c in CHECKS:
+        flags = [f for f, on in (("security-relevant", c.security_relevant),
+                                 ("destructive: runs last", c.destructive)) if on]
+        suffix = f"  [{', '.join(flags)}]" if flags else ""
+        print(f"{c.id}  {c.title}{suffix}\n    {c.clause}\n    {c.summary}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m xaloqi.tester.conformance",
@@ -144,6 +191,26 @@ def main() -> int:
                          help="also run vectors that assume entity address 0x0001/0x1234 "
                               "and tester address 0x0E00 -- see corpus/doip.json's fixture_note")
 
+    p_beh = sub.add_parser(
+        "behaviour",
+        help="ISO 14229-1 behaviour checks driven by a per-stack profile (layer 2)",
+        description="Behaviour checks (sessions, S3, NRC order, suppressPosRsp, functional "
+                    "addressing, ...) against one server, with every stack-specific fact read "
+                    "from --profile. Security-relevant results are withheld unless --private.",
+    )
+    p_beh.add_argument("--profile", help="the stack's profile (YAML)")
+    p_beh.add_argument("--interface", help="SocketCAN interface, e.g. vcan0")
+    p_beh.add_argument("--check", action="append", metavar="ID",
+                       help="run only this check (repeatable); default: all")
+    p_beh.add_argument("--list", action="store_true", help="list the checks and exit")
+    p_beh.add_argument("--private", action="store_true",
+                       help="show security-relevant results; keep this output out of public logs")
+    p_beh.add_argument("--verbose", action="store_true", help="print every transcript")
+    p_beh.add_argument("--json", metavar="PATH", help="also write the report as JSON")
+    p_beh.add_argument("--bindings-dir", default=None,
+                       help="directory holding your own can_frame_python_can.py (PythonCanBus); "
+                            "default: the python-can binding shipped in this package")
+
     args = parser.parse_args()
 
     if args.suite == "isotp":
@@ -152,6 +219,12 @@ def main() -> int:
         return asyncio.run(_run_uds_sid(args))
     if args.suite == "doip":
         return asyncio.run(_run_doip(args))
+    if args.suite == "behaviour":
+        if args.list:
+            return _list_behaviour_checks()
+        if not args.profile or not args.interface:
+            parser.error("behaviour: --profile and --interface are required (or --list)")
+        return asyncio.run(_run_behaviour(args))
     parser.error(f"unknown suite {args.suite!r}")
     return 2
 
