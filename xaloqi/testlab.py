@@ -19,7 +19,7 @@ USAGE:
 
 JSON INPUT: schema_version 1 — produced by testlab-run --json.
 
-VERSION: 1.5.15
+VERSION: 1.6.0
 =============================================================================
 """
 
@@ -195,7 +195,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
         print()
         print(col(BOLD, "═" * 70))
         print(f"  Job:     {col(CYAN, job_name)}")
-        print(f"  ECU:     {ecu_name} v{ecu_version}")
+        print(f"  ECU:     {f'{ecu_name} v{ecu_version}' if ecu_version else ecu_name}")
         print(f"  Started: {started_at}")
         print(f"  Config:  {run.get('config_path', '—')}")
         print(col(BOLD, "═" * 70))

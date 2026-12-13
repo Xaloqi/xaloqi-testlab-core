@@ -152,6 +152,19 @@ class TestCmdAnalyze:
         rc = cmd_analyze(ns)
         assert rc == 1
 
+    def test_ecu_line_without_version_has_no_dangling_v(self, tmp_path, capsys):
+        """#131: a workspace run without config: has ecu_version "" and the line must read 'ECU:     ecu'."""
+        run = _make_run(ecu="ecu"); run["ecu_version"] = ""
+        ns = MagicMock(); ns.results = _make_file([run], tmp_path)
+        cmd_analyze(ns)
+        ecu_lines = [l for l in capsys.readouterr().out.splitlines() if "ECU:" in l]
+        assert [l.strip() for l in ecu_lines] == ["ECU:     ecu"]
+
+    def test_ecu_line_with_version_keeps_v(self, tmp_path, capsys):
+        ns = MagicMock(); ns.results = _make_file([_make_run(ecu="BasicECU")], tmp_path)
+        cmd_analyze(ns)
+        assert "ECU:     BasicECU v1.0" in capsys.readouterr().out
+
 # ---------------------------------------------------------------------------
 # cmd_trend
 # ---------------------------------------------------------------------------
