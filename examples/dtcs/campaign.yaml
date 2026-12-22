@@ -8,11 +8,13 @@ jobs:
     on_failure: abort
 
     steps:
-      # 1. Read stored DTCs and keep the raw response. dtc_count asserts
-      #    how many the ECU reports -- the virtual ECU has no faults set.
+      # 1. Read DTCs (status mask 0xFF) and keep the raw response. dtc_count
+      #    asserts how many the ECU reports: the two the config declares, each
+      #    with status 0x50 (not tested since the last clear: no fault), as an
+      #    EDS ECU reports them.
       - action: read_dtc
         save_as: dtcs_before
-        dtc_count: 0
+        dtc_count: 2
 
       # 2. Prove the ECU answered. Without this the step above only shows
       #    that *something* came back -- see "Why the assert step matters".
@@ -27,8 +29,9 @@ jobs:
       - action: read_dtc_permanent
 
       # 4. Clear, then read back and prove the ECU still answers properly.
-      #    ClearDiagnosticInformation is refused in the default session
-      #    (NRC 0x7F), as on an EDS ECU, so enter the extended session first.
+      #    An EDS ECU serves ClearDiagnosticInformation in every session since
+      #    v1.34.0 (EDS#724; before that, default answered NRC 0x7F). The
+      #    extended session keeps the campaign valid against older ECUs.
       - action: session
         value: extended
 
@@ -36,7 +39,7 @@ jobs:
 
       - action: read_dtc
         save_as: dtcs_after
-        dtc_count: 0
+        dtc_count: 2
 
       - action: assert
         variable: dtcs_after

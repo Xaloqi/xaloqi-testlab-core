@@ -1,5 +1,5 @@
 {
- "source": "EDS f217fc8 harness build of examples/basic_ecu; config is basic_ecu_diagnostics_config.yaml",
+ "source": "EDS dab893d harness build of examples/basic_ecu; config is basic_ecu_diagnostics_config.yaml",
  "class": "pos = positive response, none = no response, NRC:xx = negative response",
  "probes": [
   {

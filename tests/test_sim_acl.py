@@ -74,6 +74,6 @@ def test_fixture_covers_every_gated_service():
     """A service gated in the stack's table must be in the fixture, and every
     service the fixture says is gated must be gated by the simulator."""
     gated_in_stack = {c["sid"] for c in _FIXTURE["cells"] if c["gate"] != "pass"}
-    assert gated_in_stack == {0x14, 0x23, 0x27, 0x28, 0x2A, 0x2E, 0x2F,
+    assert gated_in_stack == {0x23, 0x27, 0x28, 0x2A, 0x2E, 0x2F,
                               0x34, 0x35, 0x36, 0x37, 0x3D, 0x85}
     assert set(sim.SERVICE_ACL) == gated_in_stack

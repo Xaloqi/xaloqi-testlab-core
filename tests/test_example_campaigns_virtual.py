@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Xaloqi
-"""Every campaign shipped in the repo passes on --virtual.
+"""Every campaign shipped in the repo passes on --virtual, as testlab-run runs it.
 
 The simulator now refuses what an EDS ECU refuses (TestLab#93, #94, #96), so a
 shipped campaign that only passed because the simulator was lax fails here
 instead of in a customer's first run. Two of them did: dtcs (ClearDiagnostic
 in the default session) and firmware_download (a second RequestDownload).
+Since 1.7.0 the bundled config's `dids:` are the simulator's model, as
+testlab-run builds it by default (#95); negative_responses failed that way.
 """
 import asyncio
 import os
@@ -44,6 +46,7 @@ _JOBS = [(c, j) for c in _CAMPAIGNS if _sim_can_run(c)
 @pytest.mark.parametrize("campaign,job", _JOBS, ids=lambda v: v.name if isinstance(v, Path) else v)
 def test_shipped_campaign_passes_virtual(campaign, job, monkeypatch):
     from xaloqi.runner import run_campaign
+    from xaloqi.sim import EcuModel
 
     monkeypatch.chdir(_CORE)  # example paths (examples/.../firmware.bin) are relative to core/
     config = yaml.safe_load(_CONFIG.read_text())
@@ -51,6 +54,7 @@ def test_shipped_campaign_passes_virtual(campaign, job, monkeypatch):
     config["jobs"] = {job: yaml.safe_load(campaign.read_text())["jobs"][job]}
     results = asyncio.run(run_campaign(
         config=config, config_path=str(_CONFIG), jobs_to_run=[job],
-        interface="virtual", rx_id=0x7DF, tx_id=0x7E8, timeout=2.0, verbose=False, virtual=True))
+        interface="virtual", rx_id=0x7DF, tx_id=0x7E8, timeout=2.0, verbose=False, virtual=True,
+        sim_model=EcuModel.from_config(config) if config.get("dids") else None))
     failed = [(s.index, s.action, s.error) for r in results for s in r.steps if not s.success]
     assert results and not failed, failed

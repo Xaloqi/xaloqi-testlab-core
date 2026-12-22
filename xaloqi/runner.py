@@ -113,7 +113,7 @@ except ImportError as _e:
 # Version
 # ---------------------------------------------------------------------------
 
-RUNNER_VERSION      = "1.6.0"
+RUNNER_VERSION      = "1.7.0"
 JSON_SCHEMA_VERSION = 1
 
 
@@ -530,6 +530,53 @@ def validate_job_schema(
     return errors
 
 
+_DOWNLOAD_STEPS = ("request_download", "transfer_data", "request_transfer_exit")
+
+
+def job_warnings(job_name: str, job_def: dict) -> List[str]:
+    """Campaign steps that are valid but that an EDS ECU will refuse.
+
+    `transfer_data` runs the whole download itself (0x34, every 0x36 block,
+    0x37). A `request_download` right before it (no 0x37 between) makes its
+    own 0x34 the second one (NRC 0x22); a `request_transfer_exit` right after
+    it is a 0x37 with no download running (NRC 0x24). Steps with expect_nrc
+    test a refusal on purpose and are left alone (TestLab#102).
+    """
+    steps = job_def.get("steps") if isinstance(job_def, dict) else None
+    if not isinstance(steps, list):
+        return []
+    warnings = []
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict) or step.get("action") != "transfer_data":
+            continue
+        ecu = step.get("ecu")
+        same = [(j, s) for j, s in enumerate(steps) if isinstance(s, dict)
+                and s.get("action") in _DOWNLOAD_STEPS and s.get("ecu") == ecu]
+        before = [(j, s) for j, s in same if j < i]
+        after = [(j, s) for j, s in same if j > i]
+        if before and before[-1][1]["action"] == "request_download" \
+                and "expect_nrc" not in before[-1][1]:
+            warnings.append(
+                f"{job_name}.steps[{before[-1][0]}] (request_download) before "
+                f"steps[{i}] (transfer_data): transfer_data sends its own 0x34, so the "
+                "ECU refuses it with NRC 0x22 (a download is already running). "
+                "Drop the request_download step.")
+        if after and after[0][1]["action"] == "request_transfer_exit" \
+                and "expect_nrc" not in after[0][1]:
+            warnings.append(
+                f"{job_name}.steps[{after[0][0]}] (request_transfer_exit) after "
+                f"steps[{i}] (transfer_data): transfer_data already ends the download "
+                "with 0x37, so the ECU refuses this one with NRC 0x24. "
+                "Drop the request_transfer_exit step.")
+    return warnings
+
+
+def _print_job_warnings(names, jobs) -> None:
+    for name in names:
+        for w in job_warnings(name, jobs.get(name, {})):
+            print(col(YELLOW, "WARN") + f"  {w}")
+
+
 def dry_run_config(
     config: dict,
     job_filter: Optional[str] = None,
@@ -557,6 +604,7 @@ def dry_run_config(
     )
     for name, defn in targets.items():
         all_errors.extend(validate_job_schema(name, defn, known_ecus=known_ecus))
+    _print_job_warnings(list(targets), targets)
 
     if all_errors:
         print(col(RED, "FAIL") + "  Schema validation errors:")
@@ -685,6 +733,10 @@ class CampaignExecutor:
                     f"Available in workspace: {list(self._testers.keys())}"
                 )
             return self._testers[ecu_name]
+        if self.tester is None:
+            # A SOVD-only workspace has no UDS ECU (TestLab#150)
+            raise ValueError("this workspace has no UDS ECU (only SOVD entries), so a "
+                             "UDS step cannot run; use a sovd_* action")
         return self.tester
 
     async def execute_job(self, job_name: str) -> JobResult:
@@ -1728,6 +1780,7 @@ async def run_campaign(
     shared_ecu_state: bool = False,
     sim_from_config: bool = False,
     keepalive: bool = True,
+    sim_model=None,
 ) -> List[JobResult]:
     """Run one or more jobs and return all JobResults.
 
@@ -1740,6 +1793,11 @@ async def run_campaign(
     routines from `config` (an EDS diagnostics_config.yaml) instead of the
     built-in set, so per-DID and per-routine rules apply (TestLab#95).
 
+    sim_model (virtual mode only): an xaloqi.sim.EcuModel to use as is; it
+    takes priority over sim_from_config. testlab-run builds one by default
+    since 1.7.0 (see _virtual_ecu_model); this function keeps the built-in set
+    unless told otherwise.
+
     keepalive (real interfaces): send TesterPresent every 2 s (default). False
     lets the ECU's S3 timer run out during a `delay` step, e.g. to check what
     the ECU does when the session times out (Xaloqi/EDS#654).
@@ -1749,7 +1807,8 @@ async def run_campaign(
         # In-process VirtualBus — no hardware needed. Primarily for CI.
         from xaloqi.sim import EcuModel, EcuState, run_on_bus
 
-        model = EcuModel.from_config(config) if sim_from_config else None
+        model = sim_model if sim_model is not None else (
+            EcuModel.from_config(config) if sim_from_config else None)
         tester_bus, ecu_bus = VirtualBus.pair("campaign")
         # The simulated ECU's state lives in a one-slot box so it can be
         # replaced between jobs. Without isolation, security unlock and DTC
@@ -1810,6 +1869,28 @@ async def run_campaign(
 # ---------------------------------------------------------------------------
 
 
+def _virtual_ecu_model(args, config: dict):
+    """The simulated ECU's model for a --virtual run, and the notice to print.
+
+    Since 1.7.0 (TestLab#95): --sim-description wins; otherwise a --config with
+    a `dids:` list is the model; otherwise, or with --sim-builtin (deprecated,
+    removed in 1.8.0), the built-in DID set. Returns (model or None, notice).
+    Raises ValueError with a message for the user on a bad model source.
+    """
+    from xaloqi.sim import EcuModel
+
+    if args.sim_description:
+        return (EcuModel.from_description(args.sim_description),
+                f"virtual ECU: DIDs and routines from {args.sim_description}")
+    if args.sim_builtin:
+        return None, ("virtual ECU: built-in DID set (--sim-builtin is deprecated "
+                      "and goes in TestLab 1.8.0)")
+    if config.get("dids"):
+        return (EcuModel.from_config(config, source=str(args.config)),
+                f"virtual ECU: DIDs and routines from {args.config}")
+    return None, "virtual ECU: built-in DID set (the config has no `dids:` list)"
+
+
 # ---------------------------------------------------------------------------
 # RTOS comparison (P3-C)
 # ---------------------------------------------------------------------------
@@ -1845,11 +1926,18 @@ def main() -> int:
     parser.add_argument("--virtual",  action="store_true",
                         help="Use in-process VirtualBus + ECU simulator (no hardware)")
     parser.add_argument("--sim-from-config", action="store_true",
-                        help="With --virtual: build the simulated ECU's DIDs and routines "
-                             "from --config (an EDS diagnostics_config.yaml), so unknown or "
-                             "read-only DIDs, session and security rules per DID / routine, "
-                             "and routine sub-functions are refused as on the ECU. Default: "
-                             "the built-in DID set, every routine answers.")
+                        help="With --virtual: require the simulated ECU's model from --config "
+                             "(fail if it has no `dids:` list). The default since 1.7.0 "
+                             "whenever --config has one.")
+    parser.add_argument("--sim-description", default=None, metavar="eds_description.json",
+                        help="With --virtual: build the simulated ECU from an "
+                             "eds_description.json (EDS codegen --description): DIDs "
+                             "including the stack's own, routines, DTC records and the "
+                             "ECU's service table. Takes priority over --config's `dids:`.")
+    parser.add_argument("--sim-builtin", action="store_true",
+                        help="With --virtual: the simulator's built-in DID set instead of "
+                             "the config's (the behaviour before 1.7.0). Deprecated: "
+                             "removed in TestLab 1.8.0.")
     parser.add_argument("--timeout",  type=float, default=0.15,
                         help="UDS response timeout in seconds (default: 0.15)")
     parser.add_argument("--verbose",  action="store_true",
@@ -1912,14 +2000,20 @@ def main() -> int:
 
     jobs = config.get("jobs", {})
 
-    if args.sim_from_config:
-        if not args.virtual:
-            print("ERROR: --sim-from-config needs --virtual", file=sys.stderr)
+    for flag, used in (("--sim-from-config", args.sim_from_config),
+                       ("--sim-description", args.sim_description),
+                       ("--sim-builtin", args.sim_builtin)):
+        if used and not args.virtual:
+            print(f"ERROR: {flag} needs --virtual", file=sys.stderr)
             return 1
-        if not config.get("dids"):
-            print("ERROR: --sim-from-config needs a --config with a `dids:` list "
-                  "(an EDS diagnostics_config.yaml); this one has none.", file=sys.stderr)
-            return 1
+    if args.sim_builtin and (args.sim_from_config or args.sim_description):
+        print("ERROR: --sim-builtin cannot be combined with --sim-from-config or "
+              "--sim-description", file=sys.stderr)
+        return 1
+    if args.sim_from_config and not config.get("dids"):
+        print("ERROR: --sim-from-config needs a --config with a `dids:` list "
+              "(an EDS diagnostics_config.yaml); this one has none.", file=sys.stderr)
+        return 1
 
     # -- list mode ------------------------------------------------------------
     if args.list:
@@ -1998,6 +2092,7 @@ def main() -> int:
     schema_errors: List[str] = []
     for _name in jobs_to_run:
         schema_errors.extend(validate_job_schema(_name, jobs[_name]))
+    _print_job_warnings(jobs_to_run, jobs)
     if schema_errors:
         print(col(RED, "FAIL") + "  Campaign validation errors:", file=sys.stderr)
         for _err in schema_errors:
@@ -2103,6 +2198,16 @@ def main() -> int:
         )
 
     # ── Normal (non-RTOS) run ─────────────────────────────────────────────────
+    sim_model = None
+    if args.virtual:
+        try:
+            sim_model, notice = _virtual_ecu_model(args, config)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"ERROR: cannot build the virtual ECU from "
+                  f"{args.sim_description or args.config}: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
+            return 1
+        print(f"  {notice}")
     try:
         all_results = asyncio.run(run_campaign(
             config=config,
@@ -2119,6 +2224,7 @@ def main() -> int:
             shared_ecu_state=args.shared_ecu_state,
             sim_from_config=args.sim_from_config,
             keepalive=not args.no_keepalive,
+            sim_model=sim_model,
         ))
     except TransportError as exc:
         # e.g. a real-hardware run without xaloqi-tester-pro installed

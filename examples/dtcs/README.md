@@ -39,12 +39,15 @@ testlab-run \
 
 ## What this is actually testing
 
-**The virtual ECU has no faults set, so it reports zero DTCs.** That is the
-correct behaviour for a healthy ECU, and it is worth being clear that this
-recipe teaches the *shape* of DTC testing — the request/response workflow
-and the assertions around it — not fault injection.
+**The virtual ECU has no faults set, and it reports the two DTCs its config
+declares, each with status `0x50`.** `0x50` is "test not completed since the
+last clear" and "test not completed this operation cycle": no fault. An EDS
+ECU does the same, because `read_dtc` asks with status mask `0xFF` and `0x50`
+matches it. A failed or confirmed DTC would have bit 0 or bit 3 set. This
+recipe teaches the *shape* of DTC testing (the request/response workflow and
+the assertions around it), not fault injection.
 
-`testlab_config.yaml` declares two codes the ECU *can* report:
+`testlab_config.yaml` declares the two codes:
 
 ```yaml
 dtcs:
@@ -54,8 +57,10 @@ dtcs:
     description: Supply voltage out of range
 ```
 
-Declaring a DTC is not the same as setting one. A real ECU reports only
-codes that are currently stored, which is why the read returns none here.
+Declaring a DTC is not the same as setting one: the clear in step 6 puts
+both back to `0x50`, so the read after it reports the same two codes. Before
+TestLab 1.7.0 the virtual ECU knew no DTCs and reported none; an EDS ECU never
+did that, so the campaign now expects two.
 
 ## The three sub-functions are not interchangeable
 
@@ -104,11 +109,11 @@ specific DTC is present in the response.
 
 ```yaml
 - action: read_dtc
-  dtc_count: 0        # the virtual ECU has no faults set
+  dtc_count: 0        # wrong: the two declared DTCs are reported
 ```
 
 ```text
-  [01/01] read_dtc      → FAIL  Expected 2 DTC(s), ECU reported 0
+  [01/01] read_dtc      → FAIL  Expected 0 DTC(s), ECU reported 2
 ```
 
 > It did **not** always work. Until
@@ -153,7 +158,7 @@ interface. On hardware with stored faults the reads return real codes, and
 ## DTC records and I/O control against an EDS ECU
 
 Two more campaigns run against EDS examples on `native_sim` (SocketCAN), not the
-virtual ECU, which keeps no DTC records and has no I/O control:
+virtual ECU, which never stores snapshot or extended data:
 
 - `records_power_cut.yaml` — EDS `examples/bms_ecu` built with
   `boards/native_sim/native_sim_nvs.conf`. Job `capture` sets DTC 0xD10100 (the

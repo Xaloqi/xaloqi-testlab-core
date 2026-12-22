@@ -62,7 +62,9 @@ def test_model_reads_ids_given_as_numbers_and_strings():
     m = sim.EcuModel.from_config({"dids": [{"id": 0xF190, "data_length": 3, "access": ["read", "write"]},
                                            {"id": "0x0414", "data_length": 1}],
                                   "routines": [{"id": "0xFF00", "min_session": "extended"}]})
-    assert set(m.dids) == {0xF190, 0x0414} and m.dids[0xF190].writable and not m.dids[0x0414].writable
+    # plus the two DIDs the stack serves on every ECU (F186 session, FF00 UDS version)
+    assert set(m.dids) == {0xF190, 0x0414, 0xF186, 0xFF00}
+    assert m.dids[0xF190].writable and not m.dids[0x0414].writable and m.dids[0xF186].stack
     assert m.routines[0xFF00].min_session == 0x03
 
 
@@ -100,10 +102,78 @@ def test_runner_flag_applies_the_config_rules(monkeypatch, tmp_path):
     assert _run_cli(monkeypatch, tmp_path, "--sim-from-config") == 0
 
 
-def test_runner_without_the_flag_keeps_the_built_in_set(monkeypatch, tmp_path):
+def test_runner_applies_the_config_rules_by_default(monkeypatch, tmp_path, capsys):
+    """Since 1.7.0 a --config with `dids:` is the model without any flag (#95)."""
+    assert _run_cli(monkeypatch, tmp_path) == 0
+    assert f"virtual ECU: DIDs and routines from {_CONFIG}" in capsys.readouterr().out
+
+
+def test_sim_builtin_keeps_the_built_in_set(monkeypatch, tmp_path, capsys):
     # the built-in simulator reads F187 in the default session (after unlock only) and
     # writes any DID, so the same campaign fails: that is the lax behaviour #95 describes
-    assert _run_cli(monkeypatch, tmp_path) != 0
+    assert _run_cli(monkeypatch, tmp_path, "--sim-builtin") != 0
+    out = capsys.readouterr().out
+    assert "virtual ECU: built-in DID set (--sim-builtin is deprecated and goes in TestLab 1.8.0)" in out
+
+
+def test_sim_description_builds_the_model_from_the_description(monkeypatch, tmp_path, capsys):
+    from xaloqi import runner
+    desc = _FIX / "robot_joint_controller_ecu.eds_description.json"
+    campaign = tmp_path / "c.yaml"
+    campaign.write_text("""
+jobs:
+  j:
+    steps:
+      - {action: read_did, did: "0xF186"}                                   # stack DID
+      - {action: read_did, did: "0xF187", expect_nrc: "0x31"}               # not on this ECU
+      - {action: session, value: extended}
+      - {action: security_access, level: 1}
+      - {action: write_did, did: "0xA010", data: "0x00000001"}
+      - {action: routine, id: "0xFF02", sub_fn: results, expect_nrc: "0x12"}
+""")
+    monkeypatch.setattr("sys.argv", ["testlab-run", "--config", str(_CONFIG), "--campaign", str(campaign),
+                                     "--job", "j", "--virtual", "--sim-description", str(desc)])
+    assert runner.main() == 0
+    assert f"virtual ECU: DIDs and routines from {desc}" in capsys.readouterr().out
+
+
+def test_a_config_without_dids_keeps_the_built_in_set(monkeypatch, tmp_path, capsys):
+    from xaloqi import runner
+    cfg = tmp_path / "no_dids.yaml"
+    cfg.write_text("jobs:\n  j:\n    steps:\n      - {action: read_did, did: \"0xF190\"}\n")
+    monkeypatch.setattr("sys.argv", ["testlab-run", "--config", str(cfg), "--job", "j", "--virtual"])
+    assert runner.main() == 0
+    assert "virtual ECU: built-in DID set (the config has no `dids:` list)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flags,message", [
+    (["--sim-builtin", "--sim-from-config"], "--sim-builtin cannot be combined"),
+    (["--sim-builtin", "--sim-description", "x.json"], "--sim-builtin cannot be combined"),
+])
+def test_conflicting_sim_flags_are_refused(monkeypatch, tmp_path, capsys, flags, message):
+    assert _run_cli(monkeypatch, tmp_path, *flags) == 1
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", [["--sim-builtin"], ["--sim-description", "x.json"]])
+def test_sim_flags_need_virtual(monkeypatch, tmp_path, capsys, flag):
+    from xaloqi import runner
+    campaign = tmp_path / "c.yaml"
+    campaign.write_text(_CAMPAIGN)
+    monkeypatch.setattr("sys.argv", ["testlab-run", "--config", str(_CONFIG), "--campaign", str(campaign),
+                                     "--job", "rules", *flag])
+    assert runner.main() == 1
+    assert f"{flag[0]} needs --virtual" in capsys.readouterr().err
+
+
+def test_an_unreadable_description_is_one_error_line(monkeypatch, tmp_path, capsys):
+    assert _run_cli(monkeypatch, tmp_path, "--sim-description", str(tmp_path / "missing.json")) == 1
+    assert "cannot build the virtual ECU from" in capsys.readouterr().err
+
+
+def test_model_defaults_data_length_to_4_as_codegen():
+    m = sim.EcuModel.from_config({"dids": [{"id": "0x1234", "name": "x", "access": ["read"]}]})
+    assert m.dids[0x1234].length == 4
 
 
 def test_runner_flag_needs_virtual_and_a_dids_list(monkeypatch, tmp_path, capsys):

@@ -646,7 +646,10 @@ def test_sim_serves_fault_counter_and_permanent_under_0x14_and_0x15():
     state = sim.EcuState()
     assert sim.handle_request(bytes([0x19, 0x14]), state, False)[:2] == bytes([0x59, 0x14])
     assert sim.handle_request(bytes([0x19, 0x15]), state, False)[:3] == bytes([0x59, 0x15, 0xFF])
-    for other in (0x0B, 0x19):
+    # 0x0B is served as on the stack since 1.7.0 (no failure recorded: mask only);
+    # 0x05 and 0x19 are not (TestLab#102)
+    assert sim.handle_request(bytes([0x19, 0x0B]), state, False) == bytes([0x59, 0x0B, 0xFF])
+    for other in (0x05, 0x19):
         assert sim.handle_request(bytes([0x19, other]), state, False) == bytes([0x7F, 0x19, 0x12])
 
 

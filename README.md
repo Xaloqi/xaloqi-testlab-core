@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Xaloqi/xaloqi-testlab-core/actions/workflows/ci.yml/badge.svg)](https://github.com/Xaloqi/xaloqi-testlab-core/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Xaloqi/xaloqi-testlab-core/blob/main/LICENSE)
-[![PyPI](https://img.shields.io/pypi/v/xaloqi-tester.svg?cacheSeconds=3600&v=1.6.0)](https://pypi.org/project/xaloqi-tester/)
+[![PyPI](https://img.shields.io/pypi/v/xaloqi-tester.svg?cacheSeconds=3600&v=1.7.0)](https://pypi.org/project/xaloqi-tester/)
 
 **Free, open-source Python UDS (ISO 14229) client, ECU simulator, and
 campaign runner.** No hardware. No CAN interface. No commercial diagnostic
@@ -82,7 +82,8 @@ testlab analyze --results reports/run.json
 `campaigns/*.yaml` define test jobs — session control, SecurityAccess,
 DID/memory read-write, DTC handling, firmware transfer, expected NRCs,
 variable capture/interpolation — as data, not code. `--virtual` runs them
-against the built-in simulator.
+against the built-in simulator, built from the DIDs, routines and DTCs of the
+`--config` you pass (since 1.7.0; the first line of the run names the source).
 
 ## What the simulated ECU does, and where it differs
 
@@ -97,28 +98,43 @@ refused here, with the same NRC:
 - **Session transitions**, request length (`0x13`), sub-function (`0x12`) and
   the suppress-positive-response bit.
 - **Sequences**: a key without a seed (`0x24`), `0x36`/`0x37` without `0x34`,
-  block counters (`0x73`), a second `0x34` (`0x22`).
+  block counters (`0x73`), a second `0x34` (`0x22`), a block over the
+  `0x34` answer's maxNumberOfBlockLength (`0x0102`, 256 data bytes: `0x13`).
+- **The SecurityAccess attempt counter**: the third wrong key is `0x36` and
+  starts a 10 s delay, during which a seed request is `0x37` and a key `0x24`.
+  A session change or ECUReset does not reset it; a good key does.
+- **ReadDTCInformation (`0x19`)**: the sub-functions EDS serves (01–04, 06–0E,
+  14, 15; 16 and 1A when the config has extended-data records; 55 with a
+  WWH-OBD functional group), each with its exact request length.
 
 These answers are checked against the compiled EDS stack in this project's
 tests, so they cannot drift silently.
 
 Differences you should know about:
 
-- **DIDs and routines are the simulator's own** unless you give it your ECU's
-  config: `testlab-run --virtual --sim-from-config --config diagnostics_config.yaml`
-  (or `xaloqi-sim --config diagnostics_config.yaml`). Then unknown or read-only
-  DIDs, a session that is too low, a missing SecurityAccess level, a wrong data
-  length and routine sub-functions are refused as the stack refuses them. Without
-  it the simulator has four built-in DIDs, writes any DID, and every routine answers.
+- **DIDs, routines and DTCs are your config's** when `--config` has a `dids:`
+  list (an EDS `diagnostics_config.yaml`, or a standalone `testlab_config.yaml`):
+  unknown or read-only DIDs, a session that is too low, a wrong data length, a
+  missing SecurityAccess level, a value outside `write_range` and routine
+  sub-functions are refused as the stack refuses them; the stack's own DIDs
+  (`0xF186` active session, `0xFF00` UDS version) answer; every configured DTC
+  is reported with status `0x50` (not tested since the last clear); periodic
+  (`0xF2xx`) and `io_control` DIDs answer `0x2A` / `0x2F`.
+  `--sim-description eds_description.json` (EDS codegen `--description`) builds
+  the same from the description, with the ECU's own service table: a service
+  it does not list is `0x11`. `--sim-builtin` keeps the four built-in DIDs, which
+  write any DID and answer every routine (deprecated; removed in 1.8.0). A
+  config without `dids:` also gets the built-in set.
 - **The SecurityAccess seed is fixed** (`47 AB 09 BB`), so a campaign that replays
   a recorded key stays deterministic. An EDS ECU sends a fresh seed each time (and
   an all-zero seed when the level is already unlocked, which the simulator also
-  does). A check for seed freshness or key replay needs the real ECU. There is no
-  attempt counter or lockout delay either.
+  does). A check for seed freshness or key replay needs the real ECU.
 - **Session `0x04` (safety)** is off, as on an EDS ECU that has not enabled it.
-- **No periodic data**: `0x2A` can stop, but the simulator has no periodic DIDs, so
-  a start request is `0x31`. `0x2F` answers `0x31` for the same reason (no
-  IO-controllable DID).
+- **No periodic data is sent**: `0x2A` subscribes the config's periodic DIDs and
+  answers `6A`, but no periodic frame follows. `0x2F` answers the DID's current
+  value as its controlStatusRecord; the real one is your application's.
+- **No DTC is ever set, and no snapshot or extended data is stored**: records
+  the config declares are answered as "supported, nothing stored".
 - **Memory services** (`0x23`, `0x3D`, `0x35`) use a 4 KiB region at `0x08020000`;
   `0x34` takes any address, because the memory map is your ECU's.
 

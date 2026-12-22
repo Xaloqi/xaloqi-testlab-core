@@ -4,9 +4,10 @@ A diagnostic test suite that only checks the happy path proves very little.
 The interesting half is whether the ECU **rejects** what it should, with the
 **correct** negative response code.
 
-This example asserts three different rejections, then proves the same
-operations succeed once their preconditions are met. Everything runs
-against the built-in TestLab virtual ECU — no hardware, no CAN interface.
+This example asserts four rejections, then proves the same read succeeds
+once its preconditions are met. Everything runs against the TestLab virtual
+ECU, built from the DIDs in `testlab_config.yaml` — no hardware, no CAN
+interface.
 
 ## Install
 
@@ -27,30 +28,37 @@ testlab-run \
 ```
 
 ```text
-  [01/08] read_did(0xDEAD)                   → OK           (0 ms)
-  [02/08] read_did(0xF187)                   → OK           (0 ms)
-  [03/08] security_access(level=1)           → OK           (0 ms)
-  [04/08] session(extended)                  → OK           (0 ms)
-  [05/08] security_access(level=1)           → OK           (24 ms)
-  [06/08] read_did(0xF187)                   → OK           (0 ms)
-  [07/08] assert                             → OK           (0 ms)
-  [08/08] session(default)                   → OK           (0 ms)
+  virtual ECU: DIDs and routines from testlab_config.yaml
+  ...
+  [01/09] read_did(0xDEAD)                   → OK           (0 ms)
+  [02/09] read_did(0xF187)                   → OK           (0 ms)
+  [03/09] security_access(level=1)           → OK           (0 ms)
+  [04/09] session(extended)                  → OK           (0 ms)
+  [05/09] read_did(0xF187)                   → OK           (0 ms)
+  [06/09] security_access(level=1)           → OK           (19 ms)
+  [07/09] read_did(0xF187)                   → OK           (0 ms)
+  [08/09] assert                             → OK           (0 ms)
+  [09/09] session(default)                   → OK           (0 ms)
 
   Result:  PASS
-  Steps:   8/8 steps passed
+  Steps:   9/9 steps passed
 ```
 
-Steps 1–3 are **rejections**. They report `OK` because the ECU returned
-exactly the negative response the campaign demanded — `expect_nrc` inverts
-the pass condition for that step.
+Steps 1, 2, 3 and 5 are **rejections**. They report `OK` because the ECU
+returned exactly the negative response the campaign demanded — `expect_nrc`
+inverts the pass condition for that step.
 
-## The three rejections
+## The four rejections
 
 | Step | Request | Expected NRC | Why |
 |---|---|---|---|
 | 1 | `read_did(0xDEAD)` | `0x31` `requestOutOfRange` | The identifier does not exist on this ECU |
-| 2 | `read_did(0xF187)` while locked | `0x33` `securityAccessDenied` | `0xF187` is declared `read_security_level: 1` |
+| 2 | `read_did(0xF187)` in the default session | `0x31` `requestOutOfRange` | `0xF187` is declared `min_session: extended`. The session is checked before security, so the DID is "not supported in the active session", not "locked" |
 | 3 | `security_access(level=1)` in the default session | `0x7F` `serviceNotSupportedInActiveSession` | `0x27` is not available in the default session |
+| 5 | `read_did(0xF187)` in the extended session, locked | `0x33` `securityAccessDenied` | `0xF187` is declared `read_security_level: 1` |
+
+Before TestLab 1.7.0 the virtual ECU answered step 2 with `0x33`, a rule of
+its own; an EDS ECU answers `0x31`, and the virtual ECU now does too.
 
 ```yaml
 - action: read_did
@@ -60,9 +68,9 @@ the pass condition for that step.
 
 ## Why the positive control matters
 
-Steps 4–8 repeat the operations *correctly*: open an extended session,
-unlock with SecurityAccess, read `0xF187`, and assert the value is not
-itself a negative response.
+Steps 6–9 repeat the read *correctly*: unlock with SecurityAccess in the
+extended session, read `0xF187`, and assert the value is not itself a
+negative response.
 
 Without that, a campaign of pure rejections passes just as happily against
 an ECU that rejects **everything** — including a bricked one. Asserting the
@@ -90,7 +98,7 @@ and re-run. The campaign fails immediately, and the report names both the
 expectation and what the ECU really said:
 
 ```text
-  [01/08] read_did(0xDEAD)                   → FAIL  NRC 0x31 (requestOutOfRange)
+  [01/09] read_did(0xDEAD)                   → FAIL  NRC 0x31 (requestOutOfRange)
 
   ABORTED at step 1 (on_failure: abort)
 

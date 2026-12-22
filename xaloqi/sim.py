@@ -17,9 +17,12 @@ but Python. Three ways to use it:
     # ECU container in the Docker Compose stack):
     xaloqi-sim --interface vcan0 [--rx-id 0x7DF] [--tx-id 0x7E8]
 
-    # DIDs and routines of a real ECU instead of the built-in set (TestLab#95):
+    # DIDs, routines and DTCs of a real ECU instead of the built-in set
+    # (TestLab#95). testlab-run builds this model by default when --config has
+    # a `dids:` list; --sim-builtin keeps the built-in set (deprecated):
     xaloqi-sim --config diagnostics_config.yaml --interface vcan0
-    testlab-run --virtual --sim-from-config --config diagnostics_config.yaml ...
+    xaloqi-sim --description ecu.eds_description.json --interface vcan0
+    testlab-run --virtual --config diagnostics_config.yaml ...
 
 Environment:
     ECU_INTERFACE   CAN interface (default: vcan0)
@@ -31,8 +34,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
+import time
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,7 +64,43 @@ _MEM_BASE: int = 0x08020000
 _MEM_SIZE: int = 4096
 
 
-_SESSION_NUM = {"default": 0x01, "programming": 0x02, "extended": 0x03, "safety": 0x04}
+_SESSION_NUM = {"default": 0x01, "programming": 0x02, "extended": 0x03,
+                "safety": 0x04, "safety_system": 0x04}
+
+# DIDs the EDS stack serves itself on every ECU (EDS tools/uds_services.yaml
+# stack_dids; core/uds_core_dids.c): the active session and the UDS version.
+_DID_ACTIVE_SESSION = 0xF186
+_DID_UDS_VERSION = 0xFF00
+_UDS_VERSION = bytes([0x03, 0x00, 0x00, 0x00])   # as the v1.35.0 stack answers
+
+# DTCSeverity bytes, as EDS codegen maps `severity:` (_DTC_SEVERITY_BYTES and its
+# aliases). "immediate" and "information" are the standalone testlab_config.yaml
+# words for the same two ends of the scale.
+_DTC_SEVERITY = {"none": 0x01, "maintenance_only": 0x21, "check_at_next_halt": 0x41,
+                 "check_immediately": 0x81}
+_DTC_SEVERITY_ALIAS = {"immediate_display": "check_immediately", "critical": "check_immediately",
+                       "check_at_next_halt_ecu_reset": "check_at_next_halt",
+                       "high": "check_at_next_halt", "medium": "maintenance_only",
+                       "low": "none", "no_sub_function": "none",
+                       "immediate": "check_immediately", "information": "none"}
+# statusOfDTC of a configured DTC at start-up and after a clear: testNotCompleted
+# SinceLastClear + testNotCompletedThisOperationCycle (bits 4 and 6).
+_DTC_STATUS_CLEARED = 0x50
+
+
+def _num(v) -> int:
+    return v if isinstance(v, int) else int(str(v), 0)
+
+
+def _session(v) -> int:
+    return _SESSION_NUM[str(v).lower()] if str(v).lower() in _SESSION_NUM else _num(v)
+
+
+def _severity(v) -> int:
+    if isinstance(v, int) or str(v).lower().startswith("0x"):
+        return _num(v)
+    name = str(v).lower()
+    return _DTC_SEVERITY.get(_DTC_SEVERITY_ALIAS.get(name, name), 0x41)
 
 
 @dataclass(frozen=True)
@@ -70,6 +111,11 @@ class DidSpec:
     min_session: int = 0x01
     read_level: int = 0
     write_level: int = 0
+    io_control: bool = False            # SID 0x2F may control it
+    io_level: int = 0                   # SecurityAccess level 0x2F needs
+    write_range: tuple | None = None    # (min, max) a 0x2E value must lie in
+    stack: bool = False                 # served by the EDS stack itself (F186, FF00)
+    default: bytes | None = None        # `default_value:` of the config, if any
 
 
 @dataclass(frozen=True)
@@ -79,60 +125,165 @@ class RoutineSpec:
     support: frozenset = frozenset({"start", "stop", "results"})
 
 
-class EcuModel:
-    """The DIDs and routines of one ECU, from its EDS ``diagnostics_config.yaml``.
+@dataclass(frozen=True)
+class DtcSpec:
+    severity: int = 0x41
+    snapshots: frozenset = frozenset()      # DTCSnapshot record numbers
+    extended: frozenset = frozenset()       # DTCExtendedData record numbers
 
-    Without a model the simulator keeps its built-in DID set and answers every
-    routine. With one it applies the rules the EDS stack applies after the
-    access table: unknown / read-only DID (0x31), session too low (0x31),
-    SecurityAccess level (0x33), data length (0x13), routine sub-functions
-    (0x12) and results before start (0x24). Tied to the compiled stack by
-    core/tests/test_sim_config_model.py (TestLab#95).
+
+class EcuModel:
+    """One ECU's DIDs, routines and DTCs, from its EDS config or description.
+
+    Two sources: ``from_config`` (the EDS ``diagnostics_config.yaml``, or a
+    standalone ``testlab_config.yaml``) and ``from_description`` (the
+    ``eds_description.json`` codegen writes, 1.1.0, which also carries the
+    ECU's service table). Without a model the simulator keeps its built-in DID
+    set, has no DTCs and answers every routine.
+
+    With one it applies what the EDS stack applies after the access table:
+    unknown / read-only DID (0x31), session too low (0x31), data length (0x13),
+    SecurityAccess level (0x33), write range (0x31), routine sub-functions
+    (0x12), results before start (0x24); periodic (0xF2xx) and IO-controlled
+    DIDs for 0x2A / 0x2F; the configured DTCs and their snapshot and
+    extended-data record numbers for 0x19. Tied to the compiled stack by
+    core/tests/test_sim_config_model.py (TestLab#95, #102).
     """
 
-    def __init__(self, dids: dict[int, DidSpec], routines: dict[int, RoutineSpec]) -> None:
+    def __init__(self, dids: dict[int, DidSpec], routines: dict[int, RoutineSpec],
+                 dtcs: dict[int, DtcSpec] | None = None,
+                 services: dict[int, tuple[frozenset, int]] | None = None,
+                 functional_group: int | None = None, source: str = "") -> None:
         self.dids = dids
         self.routines = routines
+        self.dtcs = dtcs or {}
+        # sid -> (sessions, security level), the ECU's own access table; None
+        # keeps the EDS default table (SERVICE_ACL).
+        self.services = services
+        self.functional_group = functional_group   # WWH-OBD group: enables 0x19 0x55
+        self.source = source
+
+    @property
+    def has_extended_data(self) -> bool:
+        return any(d.extended for d in self.dtcs.values())
+
+    @staticmethod
+    def _add_stack_dids(dids: dict[int, DidSpec]) -> None:
+        dids.setdefault(_DID_ACTIVE_SESSION, DidSpec(length=1, stack=True))
+        dids.setdefault(_DID_UDS_VERSION, DidSpec(length=len(_UDS_VERSION), stack=True))
 
     @classmethod
-    def from_config(cls, config) -> "EcuModel":
-        """Build from a parsed config dict, or the path of an EDS diagnostics_config.yaml."""
+    def from_config(cls, config, source: str = "") -> "EcuModel":
+        """Build from a parsed config dict, or the path of a diagnostics_config.yaml."""
         if isinstance(config, (str, os.PathLike)):
             import yaml
+            source = source or str(config)
             config = yaml.safe_load(Path(config).read_text()) or {}
-
-        def num(v) -> int:
-            return v if isinstance(v, int) else int(str(v), 0)
-
-        def session(v) -> int:
-            return _SESSION_NUM[str(v).lower()] if str(v).lower() in _SESSION_NUM else num(v)
 
         dids = {}
         for d in config.get("dids") or []:
             access = {str(a).lower() for a in d.get("access", ["read"])}
-            dids[num(d["id"])] = DidSpec(
-                length=int(d["data_length"]), readable="read" in access, writable="write" in access,
-                min_session=session(d.get("min_session", "default")),
+            rng = d.get("write_range")
+            dids[_num(d["id"])] = DidSpec(
+                # data_length defaults to 4, as EDS codegen does
+                length=int(d.get("data_length", 4)), readable="read" in access, writable="write" in access,
+                min_session=_session(d.get("min_session", "default")),
                 read_level=int(d.get("read_security_level", 0)),
-                write_level=int(d.get("write_security_level", 0)))
+                write_level=int(d.get("write_security_level", 0)),
+                io_control=bool(d.get("io_control", False)),
+                io_level=int(d.get("write_security_level", 0)),   # 0x2F uses the write level
+                write_range=(int(rng["min"]), int(rng["max"])) if isinstance(rng, dict) else None,
+                default=bytes.fromhex(str(d["default_value"])[2:]) if d.get("default_value") else None)
+        cls._add_stack_dids(dids)
         routines = {}
         for r in config.get("routines") or []:
             support = frozenset(str(x).lower() for x in r.get("support", ("start", "stop", "results")))
-            routines[num(r["id"])] = RoutineSpec(
-                min_session=session(r.get("min_session", "default")),
+            routines[_num(r["id"])] = RoutineSpec(
+                min_session=_session(r.get("min_session", "default")),
                 level=int(r.get("security_level", 0)), support=support)
-        return cls(dids, routines)
+        snap_numbers = {s.get("name"): _num(s["record_number"])
+                        for s in config.get("dtc_snapshots") or [] if "record_number" in s}
+        dtcs = {}
+        for t in config.get("dtcs") or []:
+            if not isinstance(t, dict) or "code" not in t:
+                continue
+            dtcs[_num(t["code"])] = DtcSpec(
+                severity=_severity(t.get("severity", "check_at_next_halt")),
+                snapshots=frozenset(snap_numbers[n] for n in t.get("snapshots") or [] if n in snap_numbers),
+                extended=frozenset(_num(x) for x in t.get("extended_data") or []))
+        wwh = config.get("wwh_obd") or {}
+        group = _num(wwh["functional_group"]) if isinstance(wwh, dict) and "functional_group" in wwh else None
+        return cls(dids, routines, dtcs, functional_group=group, source=source)
+
+    @classmethod
+    def from_description(cls, description, source: str = "") -> "EcuModel":
+        """Build from an ``eds_description.json`` (1.1.0), a dict or its path.
+
+        Brings what the YAML cannot: the ECU's service table (a service the
+        ECU does not have is 0x11; sessions and levels per service), and the
+        stack's own DIDs as the description lists them (``served_by: stack``).
+        It has no memory regions, maxBlockLength, attempt limits or WWH-OBD
+        group; those stay the simulator's defaults (0x19 0x55 is 0x12).
+        """
+        if isinstance(description, (str, os.PathLike)):
+            source = source or str(description)
+            description = json.loads(Path(description).read_text())
+        version = str(description.get("description_version", ""))
+        if version.split(".")[0] != "1":
+            raise ValueError(f"eds_description.json version {version or '?'}: "
+                             "this simulator reads 1.x")
+
+        dids = {}
+        for d in description.get("dids") or []:
+            access = {str(a).lower() for a in d.get("access", ["read"])}
+            io = d.get("io_control")
+            rng = d.get("write_range")
+            dids[_num(d["id"])] = DidSpec(
+                length=int(d["length"]), readable="read" in access, writable="write" in access,
+                min_session=_session(d.get("min_session", "default")),
+                read_level=int(d.get("read_security_level", 0)),
+                write_level=int(d.get("write_security_level", 0)),
+                io_control=isinstance(io, dict),
+                io_level=int(io.get("security_level", 0)) if isinstance(io, dict) else 0,
+                write_range=(int(rng["min"]), int(rng["max"])) if isinstance(rng, dict) else None,
+                stack=d.get("served_by") == "stack")
+        routines = {}
+        for r in description.get("routines") or []:
+            routines[_num(r["id"])] = RoutineSpec(
+                min_session=_session(r.get("min_session", "default")),
+                level=int(r.get("security_level", 0)),
+                support=frozenset(str(x).lower() for x in r.get("support", ("start", "stop", "results"))))
+        dtcs = {}
+        for t in description.get("dtcs") or []:
+            sev = t.get("severity_byte", t.get("severity", "check_at_next_halt"))
+            dtcs[_num(t["code"])] = DtcSpec(
+                severity=_severity(sev),
+                snapshots=frozenset(_num(s["record_number"]) for s in t.get("snapshots") or []),
+                extended=frozenset(_num(e["record_number"]) for e in t.get("extended_data") or []))
+        services = None
+        if description.get("services"):
+            services = {_num(s["sid"]): (frozenset(_session(x) for x in s.get("sessions", [])),
+                                         int(s.get("security_level", 0)))
+                        for s in description["services"]}
+        return cls(dids, routines, dtcs, services=services, source=source)
 
 
 class EcuState:
     """Mutable ECU state shared across request handlers.
 
-    `model` (an EcuModel) makes the DIDs and routines those of a real ECU's
-    config; None keeps the built-in set (TestLab#95).
+    `model` (an EcuModel) makes the DIDs, routines and DTCs those of a real
+    ECU's config; None keeps the built-in set (TestLab#95). `clock` returns
+    seconds (time.monotonic by default) for the SecurityAccess delay.
     """
 
-    def __init__(self, model: "EcuModel | None" = None) -> None:
+    def __init__(self, model: "EcuModel | None" = None, clock=time.monotonic) -> None:
         self.model = model
+        self.clock = clock
+        # SecurityAccess attempt counter, ECU-wide like the stack's: kept across
+        # session changes and ECUReset (EDS stores it in NVM), cleared by a
+        # good key. `sa_delay_until` is the end of the delay after the last try.
+        self.sa_failed_attempts: int = 0
+        self.sa_delay_until: float | None = None
         self.routines_started: set[int] = set()
         self.session: int = 0x01          # DEFAULT
         self.unlocked_levels: set[int] = set()   # SecurityAccess levels unlocked
@@ -150,8 +301,13 @@ class EcuState:
         if model is not None:
             builtin, self.dids = self.dids, {}
             for did, spec in model.dids.items():
-                old = builtin.get(did, b"")
+                old = spec.default if spec.default is not None else builtin.get(did, b"")
                 self.dids[did] = old if len(old) == spec.length else bytes(spec.length)
+            if _DID_UDS_VERSION in model.dids and model.dids[_DID_UDS_VERSION].stack:
+                self.dids[_DID_UDS_VERSION] = _UDS_VERSION
+            # Every configured DTC exists from start-up, untested since the last
+            # clear, as on the stack (19 0A lists them, 19 02 FF reports them).
+            self.dtcs = [(code, _DTC_STATUS_CLEARED) for code in model.dtcs]
         self.memory: bytearray = bytearray(_MEM_SIZE)  # simulated flash buffer
 
     @property
@@ -191,8 +347,9 @@ _PROGRAMMING = frozenset({0x02})
 # request, so a bare SID in the wrong session is 0x7F, not 0x13. Tied to the
 # compiled stack by core/tests/test_sim_acl.py (TestLab#93). Services missing
 # here are open in every session, like the stack's own rows for them.
+# 0x14 ClearDiagnosticInformation is open in every session since EDS v1.34.0
+# (EDS#724), so it is not listed.
 SERVICE_ACL: dict[int, tuple[frozenset[int], bool]] = {
-    0x14: (_NON_DEFAULT, False),   # ClearDiagnosticInformation
     0x23: (_PROGRAMMING, True),    # ReadMemoryByAddress
     0x27: (_NON_DEFAULT, False),   # SecurityAccess
     0x28: (_NON_DEFAULT, False),   # CommunicationControl
@@ -219,11 +376,35 @@ _SUPPRESSIBLE = frozenset({0x10, 0x11, 0x19, 0x27, 0x28, 0x3E, 0x85})
 _SEED = bytes([0x47, 0xAB, 0x09, 0xBB])
 _SEC_LEVELS = (1, 2)   # levels with a key: seed sub-functions 0x01, 0x03
 
-_DOWNLOAD_MAX_BLOCK = bytes([0x74, 0x20, 0x0F, 0xFF])  # lengthFormat 0x20, maxBlockLen 0x0FFF
+# maxNumberOfBlockLength of the 0x34 answer, as the EDS stack's default
+# (safeboot.max_block_length 256 + SID + blockSequenceCounter). A 0x36 carrying
+# more than 256 data bytes is NRC 0x13, as on the stack.
+_DOWNLOAD_MAX_BLOCK_LEN = 0x0102
+_DOWNLOAD_MAX_BLOCK = bytes([0x74, 0x20]) + _DOWNLOAD_MAX_BLOCK_LEN.to_bytes(2, "big")
+
+# SecurityAccess attempt limit and delay: the EDS defaults
+# (GEN_SAFETY_MAX_SA_ATTEMPTS, GEN_SAFETY_SA_LOCKOUT_MS). Neither is in the
+# YAML or the description, so the model does not change them.
+_SA_MAX_ATTEMPTS = 3
+_SA_DELAY_S = 10.0
 
 
 def _acl_refusal(sid: int, state: "EcuState") -> bytes | None:
-    """The negative response the access table gives, or None to let it through."""
+    """The negative response the access table gives, or None to let it through.
+
+    A model built from an eds_description.json carries the ECU's own table: a
+    service it does not list is 0x11. Otherwise the EDS default table applies.
+    """
+    services = state.model.services if state.model is not None else None
+    if services is not None:
+        if sid not in services:
+            return bytes([0x7F, sid, 0x11])   # serviceNotSupported
+        sessions, level = services[sid]
+        if state.session not in sessions:
+            return bytes([0x7F, sid, 0x7F])
+        if level and level not in state.unlocked_levels:
+            return bytes([0x7F, sid, 0x33])
+        return None
     rule = SERVICE_ACL.get(sid)
     if rule is None:
         return None
@@ -237,6 +418,25 @@ def _acl_refusal(sid: int, state: "EcuState") -> bytes | None:
 
 def _nrc(sid: int, code: int) -> bytes:
     return bytes([0x7F, sid, code])
+
+
+def _sa_delay_active(state: "EcuState") -> bool:
+    if state.sa_delay_until is None:
+        return False
+    if state.clock() >= state.sa_delay_until:
+        state.sa_delay_until = None
+        return False
+    return True
+
+
+def _sa_count_failure(state: "EcuState") -> bool:
+    """Count a failed SecurityAccess attempt; True if it starts the delay."""
+    state.sa_failed_attempts += 1
+    if state.sa_failed_attempts >= _SA_MAX_ATTEMPTS:
+        state.sa_failed_attempts = 0
+        state.sa_delay_until = state.clock() + _SA_DELAY_S
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -277,6 +477,8 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
         sub = pdu[1]
         if sub not in (0x01, 0x02, 0x03):  # session 0x04 is opt-in per ECU, off here
             return _nrc(0x10, 0x12)        # subFunctionNotSupported
+        if len(pdu) != 2:                  # exact length, after the sub-function (EDS#722)
+            return _nrc(0x10, 0x13)
         if state.session == 0x02 and sub == 0x03:
             return _nrc(0x10, 0x22)        # programming -> extended is not allowed
         # Every session change relocks SecurityAccess, not only the return to
@@ -292,6 +494,8 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
             return _nrc(0x11, 0x13)
         if pdu[1] not in (0x01, 0x02, 0x03):
             return _nrc(0x11, 0x12)
+        if len(pdu) != 2:                  # exact length (EDS#722)
+            return _nrc(0x11, 0x13)
         state.reset()
         return bytes([0x51, pdu[1]])
 
@@ -302,46 +506,22 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
         group = int.from_bytes(pdu[1:4], "big")
         if group != 0xFFFFFF and group not in {code for code, _ in state.dtcs}:
             return _nrc(0x14, 0x31)
-        state.dtcs.clear()
+        if state.model is None:
+            state.dtcs.clear()
+        else:   # configured DTCs stay, back to "not tested since clear"
+            state.dtcs = [(c, _DTC_STATUS_CLEARED if group in (0xFFFFFF, c) else st)
+                          for c, st in state.dtcs]
+            for c in list(state.fault_counters):
+                if group in (0xFFFFFF, c):
+                    del state.fault_counters[c]
+            # permanent DTCs are not cleared by 0x14 (EDS: drive-cycle healing only)
         return bytes([0x54])
 
     # 0x19 ReadDTCInformation
     if sid == 0x19:
         if len(pdu) < 2:
             return _nrc(0x19, 0x13)
-        sub = pdu[1]
-
-        if sub == 0x02:
-            if len(pdu) < 3:
-                return _nrc(0x19, 0x13)
-            mask = pdu[2]
-            matched = [(code, sm) for code, sm in state.dtcs if sm & mask]
-            resp = bytearray([0x59, 0x02, mask])
-            for code, sm in matched:
-                resp += code.to_bytes(3, "big") + bytes([sm])
-            return bytes(resp)
-
-        if sub == 0x14:
-            # reportDTCFaultDetectionCounter — no availabilityMask in response
-            resp = bytearray([0x59, 0x14])
-            for code, status in state.dtcs:
-                if status & 0x01:           # testFailed — skip confirmed DTCs
-                    continue
-                counter = state.fault_counters.get(code, 0x00)
-                if counter == 0xFF:         # reserved (confirmed) — exclude
-                    continue
-                resp += code.to_bytes(3, "big") + bytes([counter])
-            return bytes(resp)
-
-        if sub == 0x15:
-            # reportDTCWithPermanentStatus — same layout as 0x02
-            resp = bytearray([0x59, 0x15, 0xFF])  # 0xFF = availability mask
-            for code, status in state.dtcs:
-                if code in state.permanent_dtcs:
-                    resp += code.to_bytes(3, "big") + bytes([status])
-            return bytes(resp)
-
-        return _nrc(0x19, 0x12)  # subFunctionNotSupported
+        return _read_dtc_information(pdu, state)
 
     # 0x22 ReadDataByIdentifier: one or more 2-byte DIDs. A DID the ECU does
     # not have is skipped; 0x31 only if none is supported (ISO 14229-1:2026
@@ -362,6 +542,9 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
                     return _nrc(0x22, 0x33)
             elif did_id == 0xF187 and not state.security_unlocked:
                 return _nrc(0x22, 0x33)  # securityAccessDenied
+            if spec is not None and spec.stack and did_id == _DID_ACTIVE_SESSION:
+                out += pdu[i:i + 2] + bytes([state.session])
+                continue
             out += pdu[i:i + 2] + state.dids[did_id]
         if len(out) == 1:
             return _nrc(0x22, 0x31)  # requestOutOfRange
@@ -369,7 +552,7 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
 
     # 0x23 ReadMemoryByAddress
     if sid == 0x23:
-        if len(pdu) < 4:
+        if len(pdu) < 2:  # [SID, ALFID]; the ALFID is judged (0x31) before the fields' length (0x13)
             return bytes([0x7F, 0x23, 0x13])  # incorrectMessageLength
         alfid    = pdu[1]
         addr_len = alfid & 0x0F
@@ -395,6 +578,8 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
             level = (sub + 1) // 2
             if level not in _SEC_LEVELS:
                 return _nrc(0x27, 0x12)  # subFunctionNotSupported
+            if _sa_delay_active(state):
+                return _nrc(0x27, 0x37)  # requiredTimeDelayNotExpired
             if level in state.unlocked_levels:
                 return bytes([0x67, sub]) + bytes(len(_SEED))  # already unlocked: zero seed
             state.pending_seed_level = level
@@ -403,15 +588,23 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
         if len(pdu) < 3:
             return _nrc(0x27, 0x13)
         level = sub // 2
-        if state.pending_seed_level != level:
+        if _sa_delay_active(state) or state.pending_seed_level is None:
             return _nrc(0x27, 0x24)  # requestSequenceError: no seed was sent
+        if state.pending_seed_level != level:
+            # a key for another level than the seed's counts as a failed attempt,
+            # but stays 0x24 until it starts the delay (EDS P4-SEC-01, EDS#487)
+            state.pending_seed_level = None
+            return _nrc(0x27, 0x36 if _sa_count_failure(state) else 0x24)
         state.pending_seed_level = None
         # quiet=True: this *is* the simulator checking its own key —
         # never a misconfigured-production-ECU situation (O-12).
         expected = derive_key(_SEED, level, quiet=True)
-        received = pdu[2:6] if len(pdu) >= 6 else b""
+        received = pdu[2:] if len(pdu) - 2 == len(expected) else b""
         if received != expected:
-            return _nrc(0x27, 0x35)  # invalidKey
+            # invalidKey; the third failed attempt is exceededNumberOfAttempts
+            # and starts the delay (ISO 14229-1:2026 Table 45; EDS#446)
+            return _nrc(0x27, 0x36 if _sa_count_failure(state) else 0x35)
+        state.sa_failed_attempts = 0
         state.unlocked_levels.add(level)
         return bytes([0x67, sub])
 
@@ -430,19 +623,31 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
             return _nrc(0x28, 0x31)
         return bytes([0x68, pdu[1]])
 
-    # 0x2A ReadDataByPeriodicIdentifier. The simulator has no periodic DIDs
-    # (0xF2xx), so stop-sending works and starting is out of range, as on an
-    # EDS ECU with none configured. No periodic frames are ever pushed.
+    # 0x2A ReadDataByPeriodicIdentifier. The periodic DIDs (0xF2xx) are the
+    # model's; without a model there are none, so starting is out of range, as
+    # on an EDS ECU with none configured. A periodic DID not readable in this
+    # session is skipped, a security level not unlocked is 0x33 (EDS#466).
+    # No periodic frames are ever sent.
     if sid == 0x2A:
+        # Length before the transmissionMode value (EDS#722): only stopSending
+        # (0x04) may come without a periodic DID.
         if len(pdu) < 2:
             return _nrc(0x2A, 0x13)
-        if not 0x01 <= pdu[1] <= 0x04:
-            return _nrc(0x2A, 0x31)
         if pdu[1] == 0x04:
             return bytes([0x6A])
         if len(pdu) < 3:
             return _nrc(0x2A, 0x13)
-        return _nrc(0x2A, 0x31)
+        if not 0x01 <= pdu[1] <= 0x03 or state.model is None:
+            return _nrc(0x2A, 0x31)
+        supported = 0
+        for pid in dict.fromkeys(pdu[2:]):
+            spec = state.model.dids.get(0xF200 | pid)
+            if spec is None or not spec.readable or state.session < spec.min_session:
+                continue
+            if spec.read_level and spec.read_level not in state.unlocked_levels:
+                return _nrc(0x2A, 0x33)
+            supported += 1
+        return bytes([0x6A]) if supported else _nrc(0x2A, 0x31)
 
     # 0x2E WriteDataByIdentifier
     if sid == 0x2E:
@@ -451,21 +656,40 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
         did_id = int.from_bytes(pdu[1:3], "big")
         if state.model is not None:
             spec = state.model.dids.get(did_id)
+            # The stack's order (ISO 14229-1:2026 Figure 27, EDS#449): DID
+            # supported, then length, then security, then the write range.
             if spec is None or not spec.writable or state.session < spec.min_session:
                 return _nrc(0x2E, 0x31)
-            if spec.write_level and spec.write_level not in state.unlocked_levels:
-                return _nrc(0x2E, 0x33)
             if len(pdu) - 3 != spec.length:
                 return _nrc(0x2E, 0x13)
+            if spec.write_level and spec.write_level not in state.unlocked_levels:
+                return _nrc(0x2E, 0x33)
+            if spec.write_range is not None and spec.length <= 4:
+                value = int.from_bytes(pdu[3:], "big")
+                if not spec.write_range[0] <= value <= spec.write_range[1]:
+                    return _nrc(0x2E, 0x31)
         state.dids[did_id] = pdu[3:]
         return bytes([0x6E]) + pdu[1:3]
 
-    # 0x2F InputOutputControlByIdentifier. The simulator has no IO-controllable
-    # DID, so a well-formed request is out of range, as on an EDS ECU with none.
+    # 0x2F InputOutputControlByIdentifier. The IO-controlled DIDs are the
+    # model's (`io_control: true`); without a model there are none, so a
+    # well-formed request is out of range, as on an EDS ECU with none. Checks
+    # in the stack's order (Figure 30, EDS#467). The controlStatusRecord is the
+    # application's on an ECU; the simulator answers the DID's current value
+    # and changes nothing, as the EDS harness's stub does.
     if sid == 0x2F:
         if len(pdu) < 4:
             return _nrc(0x2F, 0x13)
-        return _nrc(0x2F, 0x31)
+        did_id, iocp, record = int.from_bytes(pdu[1:3], "big"), pdu[3], pdu[4:]
+        spec = state.model.dids.get(did_id) if state.model is not None else None
+        if (spec is None or not spec.io_control or iocp > 0x03
+                or state.session < spec.min_session):
+            return _nrc(0x2F, 0x31)
+        if len(record) != (spec.length if iocp == 0x03 else 0):
+            return _nrc(0x2F, 0x13)
+        if spec.io_level and spec.io_level not in state.unlocked_levels:
+            return _nrc(0x2F, 0x33)
+        return bytes([0x6F]) + pdu[1:4] + state.dids[did_id]
 
     # 0x31 RoutineControl
     if sid == 0x31:
@@ -486,7 +710,9 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
                 return _nrc(0x31, 0x24)
             if kind == "start":
                 state.routines_started.add(rid)
-        return bytes([0x71, ctrl]) + pdu[2:4] + b"\x00"
+        # No routineStatusRecord: an EDS routine without one answers the
+        # routine identifier only (TestLab#95 row `31 01 FF10`).
+        return bytes([0x71, ctrl]) + pdu[2:4]
 
     # 0x34 RequestDownload
     if sid == 0x34:
@@ -515,8 +741,20 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
     if sid == 0x35:
         if len(pdu) < 3:
             return _nrc(0x35, 0x13)
-        # maxBlockLen=0x0FFF in lengthAndFormat=0x20 (same as download)
-        return bytes([0x75, 0x20, 0x0F, 0xFF])
+        # The request is judged as the stack does (core/uds_services/service_0x35.c):
+        # dataFormatIdentifier 0x31, ALFID 0x31, exact length 0x13. A well-formed
+        # request is accepted: the memory map is the target ECU's (as 0x34).
+        if pdu[1] != 0x00:
+            return _nrc(0x35, 0x31)
+        addr_len = pdu[2] & 0x0F
+        size_len = (pdu[2] >> 4) & 0x0F
+        if addr_len == 0 or addr_len > 4 or size_len == 0 or size_len > 4:
+            return _nrc(0x35, 0x31)
+        if len(pdu) != 3 + addr_len + size_len:
+            return _nrc(0x35, 0x13)
+        # maxNumberOfBlockLength as 0x34: the stack's buffer capacity + 2
+        # (core/uds_services/service_0x35.c)
+        return bytes([0x75]) + _DOWNLOAD_MAX_BLOCK[1:]
 
     # 0x36 TransferData
     if sid == 0x36:
@@ -528,6 +766,8 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
         seq = pdu[1]
         if seq == (t["next_seq"] - 1) & 0xFF and t["received"]:
             return bytes([0x76, seq])      # the previous block again: acknowledge
+        if len(pdu) > _DOWNLOAD_MAX_BLOCK_LEN:
+            return _nrc(0x36, 0x13)        # more than maxNumberOfBlockLength
         if seq != t["next_seq"]:
             return _nrc(0x36, 0x73)        # wrongBlockSequenceCounter
         if t["received"] + len(pdu) - 2 > t["size"]:
@@ -546,7 +786,7 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
 
     # 0x3D WriteMemoryByAddress
     if sid == 0x3D:
-        if len(pdu) < 4:
+        if len(pdu) < 2:  # [SID, ALFID]; the ALFID is judged (0x31) before the fields' length (0x13)
             return bytes([0x7F, 0x3D, 0x13])  # incorrectMessageLength
         alfid    = pdu[1]
         addr_len = alfid & 0x0F
@@ -574,6 +814,8 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
             return _nrc(0x3E, 0x13)
         if pdu[1] != 0x00:  # only subFunction 0x00 is valid
             return _nrc(0x3E, 0x12)  # subFunctionNotSupported
+        if len(pdu) != 2:   # exact length (EDS#722)
+            return _nrc(0x3E, 0x13)
         return bytes([0x7E, 0x00])
 
     # 0x85 ControlDTCSetting
@@ -587,6 +829,111 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
     # Unknown SID
     return bytes([0x7F, sid, 0x11])  # serviceNotSupported
 
+
+
+# ---------------------------------------------------------------------------
+# 0x19 ReadDTCInformation, as the EDS stack serves it (core/uds_services/
+# service_0x19.c, v1.35.0). Every sub-function has an exact request length
+# (0x13 otherwise). 0x16 and 0x1A need extended-data records in the model,
+# 0x55 a WWH-OBD functional group; without them they are 0x12, as 0x05 is.
+# The simulator never stores snapshot or extended data, and never records a
+# first / most recent failed or confirmed DTC, so those answers carry headers
+# only. Tied to the stack by core/tests/test_sim_request_shape.py and
+# test_sim_config_model.py (TestLab#102).
+# ---------------------------------------------------------------------------
+
+_AVAILABILITY_MASK = 0xFF
+_DTC_FORMAT_ISO14229 = 0x01
+_DTC_FORMAT_J2012_DA_04 = 0x04
+_DTC_FUNCTIONAL_UNIT = 0x00
+_19_LENGTH = {0x01: 3, 0x02: 3, 0x03: 2, 0x04: 6, 0x06: 6, 0x07: 4, 0x08: 4, 0x09: 5,
+              0x0A: 2, 0x0B: 2, 0x0C: 2, 0x0D: 2, 0x0E: 2, 0x14: 2, 0x15: 2,
+              0x16: 3, 0x1A: 3, 0x55: 3}
+
+
+def _read_dtc_information(pdu: bytes, state: "EcuState") -> bytes:
+    sub = pdu[1] & 0x7F
+    model = state.model
+    specs = model.dtcs if model is not None else {}
+    group = model.functional_group if model is not None else None
+    if sub not in _19_LENGTH:
+        return _nrc(0x19, 0x12)
+    # Checked before the length, as the stack does
+    if sub in (0x16, 0x1A) and not (model is not None and model.has_extended_data):
+        return _nrc(0x19, 0x12)
+    if sub == 0x55 and group is None:
+        return _nrc(0x19, 0x12)
+    if len(pdu) != _19_LENGTH[sub]:
+        return _nrc(0x19, 0x13)
+
+    fmt = _DTC_FORMAT_ISO14229 if group is None else _DTC_FORMAT_J2012_DA_04
+    head = bytes([0x59, sub])
+
+    def records(pairs) -> bytes:
+        return b"".join(code.to_bytes(3, "big") + bytes([st]) for code, st in pairs)
+
+    def severity(code: int) -> int:
+        return specs[code].severity if code in specs else 0x41
+
+    if sub in (0x01, 0x02):
+        mask = pdu[2] & _AVAILABILITY_MASK
+        matched = [(c, st) for c, st in state.dtcs if st & mask]
+        if sub == 0x01:
+            return head + bytes([_AVAILABILITY_MASK, fmt]) + len(matched).to_bytes(2, "big")
+        return head + bytes([_AVAILABILITY_MASK]) + records(matched)
+    if sub == 0x03:
+        return head                         # no snapshot is ever stored
+    if sub in (0x04, 0x06):
+        code = int.from_bytes(pdu[2:5], "big")
+        status = dict(state.dtcs).get(code)
+        if status is None:
+            return _nrc(0x19, 0x31)
+        rec = pdu[5]
+        numbers = specs[code].snapshots if sub == 0x04 and code in specs else (
+            specs[code].extended if code in specs else frozenset())
+        if rec != 0xFF and rec not in numbers:
+            return _nrc(0x19, 0x31)
+        return head + code.to_bytes(3, "big") + bytes([status])   # nothing stored
+    if sub in (0x07, 0x08):
+        sev_mask, st_mask = pdu[2], pdu[3] & _AVAILABILITY_MASK
+        matched = [(c, st) for c, st in state.dtcs if st & st_mask and severity(c) & sev_mask]
+        if sub == 0x07:
+            return head + bytes([_AVAILABILITY_MASK, fmt]) + len(matched).to_bytes(2, "big")
+        return head + bytes([_AVAILABILITY_MASK]) + b"".join(
+            bytes([severity(c), _DTC_FUNCTIONAL_UNIT]) + records([(c, st)]) for c, st in matched)
+    if sub == 0x09:
+        code = int.from_bytes(pdu[2:5], "big")
+        status = dict(state.dtcs).get(code)
+        if status is None:
+            return _nrc(0x19, 0x31)
+        return head + bytes([_AVAILABILITY_MASK, severity(code), _DTC_FUNCTIONAL_UNIT]) + records([(code, status)])
+    if sub == 0x0A:
+        return head + bytes([_AVAILABILITY_MASK]) + records(state.dtcs)
+    if sub in (0x0B, 0x0C, 0x0D, 0x0E):
+        return head + bytes([_AVAILABILITY_MASK])   # no failure recorded
+    if sub == 0x14:
+        # signed fault detection counter 1..126 (ISO Table 317; EDS#451)
+        return head + b"".join(c.to_bytes(3, "big") + bytes([n]) for c, _ in state.dtcs
+                               for n in [state.fault_counters.get(c, 0)] if 1 <= n <= 126)
+    if sub == 0x15:
+        return head + bytes([_AVAILABILITY_MASK]) + records(
+            [(c, st) for c, st in state.dtcs if c in state.permanent_dtcs])
+    if sub == 0x16:
+        rec = pdu[2]
+        if rec > 0xEF or not any(rec in d.extended for d in specs.values()):
+            return _nrc(0x19, 0x31)
+        return head + bytes([rec])                  # supported, nothing stored
+    if sub == 0x1A:
+        rec = pdu[2]
+        if not 0x01 <= rec <= 0xFD:
+            return _nrc(0x19, 0x31)
+        having = [(c, st) for c, st in state.dtcs if c in specs and rec in specs[c].extended]
+        return head + bytes([_AVAILABILITY_MASK]) + (bytes([rec]) + records(having) if having else b"")
+    # 0x55 reportWWHOBDDTCWithPermanentStatus
+    if pdu[2] != group:
+        return _nrc(0x19, 0x31)
+    return head + bytes([group, _AVAILABILITY_MASK, _DTC_FORMAT_J2012_DA_04]) + records(
+        [(c, st) for c, st in state.dtcs if c in state.permanent_dtcs])
 
 
 # ---------------------------------------------------------------------------
@@ -808,8 +1155,11 @@ def main() -> int:
                         help="SocketCAN interface to serve on (requires "
                              "xaloqi-tester-pro; default: vcan0)")
     parser.add_argument("--config", default=None, metavar="diagnostics_config.yaml",
-                        help="Build the simulated ECU's DIDs and routines from an EDS "
+                        help="Build the simulated ECU's DIDs, routines and DTCs from an EDS "
                              "diagnostics_config.yaml (default: the built-in set)")
+    parser.add_argument("--description", default=None, metavar="eds_description.json",
+                        help="Build the simulated ECU from an eds_description.json instead, "
+                             "including its service table")
     parser.add_argument("--rx-id", type=lambda x: int(x, 0),
                         default=int(os.environ.get("ECU_RX_ID", "0x7DF"), 0))
     parser.add_argument("--tx-id", type=lambda x: int(x, 0),
@@ -822,7 +1172,11 @@ def main() -> int:
         return asyncio.run(run_demo(args.verbose))
 
     try:
-        model = EcuModel.from_config(args.config) if args.config else None
+        if args.config and args.description:
+            print("ERROR: give --config or --description, not both", file=sys.stderr)
+            return 1
+        model = (EcuModel.from_description(args.description) if args.description
+                 else EcuModel.from_config(args.config) if args.config else None)
         asyncio.run(run(args.interface, args.rx_id, args.tx_id, args.verbose, model))
     except KeyboardInterrupt:
         pass

@@ -80,6 +80,7 @@ class RoutingActivationRefused(TransportError):
         0x04: "missing authentication",
         0x05: "rejected confirmation",
         0x06: "unsupported routing activation type",
+        0x11: "confirmation required, routing not active",
     }
 
     def __init__(self, code: int) -> None:

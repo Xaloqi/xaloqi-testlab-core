@@ -13,10 +13,12 @@ jobs:
         did: "0xDEAD"
         expect_nrc: "0x31"
 
-      # 2. Security-protected DID while locked -> 0x33 securityAccessDenied
+      # 2. A DID whose session is not active -> 0x31 requestOutOfRange.
+      #    0xF187 needs the extended session; the session check comes before
+      #    the security check, so the answer is 0x31, not 0x33.
       - action: read_did
         did: "0xF187"
-        expect_nrc: "0x33"
+        expect_nrc: "0x31"
 
       # 3. SecurityAccess in the default session -> 0x7F
       #    serviceNotSupportedInActiveSession
@@ -24,11 +26,16 @@ jobs:
         level: 1
         expect_nrc: "0x7F"
 
-      # ---- positive control: the same operations must succeed once the
-      #      preconditions are actually met ----
+      # 4. Right session, still locked -> 0x33 securityAccessDenied
       - action: session
         value: extended
 
+      - action: read_did
+        did: "0xF187"
+        expect_nrc: "0x33"
+
+      # ---- positive control: the same read must succeed once the
+      #      preconditions are actually met ----
       - action: security_access
         level: 1
 

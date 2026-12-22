@@ -1,0 +1,630 @@
+{
+  "description_version": "1.1.0",
+  "dids": [
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Current joint position in millidegrees (0.001°). int32 big-endian. Range: ±2,147,483 mdeg = ±2147°. Mechanical limits enforced by the motor driver independently.",
+      "encoding": {
+        "byte_order": "big",
+        "length": 4,
+        "offset": 0,
+        "scale": 0.001,
+        "type": "int32",
+        "unit": "deg"
+      },
+      "id": "0xA000",
+      "length": 4,
+      "min_session": "default",
+      "name": "Axis0Position",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Current joint velocity in 0.01 rpm units. int16 big-endian. Range: ±32767 → ±327.67 rpm.",
+      "encoding": {
+        "byte_order": "big",
+        "length": 2,
+        "offset": 0,
+        "scale": 0.01,
+        "type": "int16",
+        "unit": "rpm"
+      },
+      "id": "0xA001",
+      "length": 2,
+      "min_session": "default",
+      "name": "Axis0Velocity",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Current joint torque in 0.01 Nm units. int16 big-endian. Range: ±32767 → ±327.67 Nm.",
+      "encoding": {
+        "byte_order": "big",
+        "length": 2,
+        "offset": 0,
+        "scale": 0.01,
+        "type": "int16",
+        "unit": "Nm"
+      },
+      "id": "0xA002",
+      "length": 2,
+      "min_session": "default",
+      "name": "Axis0Torque",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Motor winding temperature. uint8 offset-encoded: raw = T_°C + 40. Fault threshold: 85 °C (DTC 0xA00101 activates above this).",
+      "encoding": {
+        "byte_order": "big",
+        "length": 1,
+        "offset": -40,
+        "scale": 1,
+        "type": "uint8",
+        "unit": "degC"
+      },
+      "id": "0xA003",
+      "length": 1,
+      "min_session": "default",
+      "name": "Axis0MotorTemperature",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Axis 0 health flags (uint8):\n  Bit 0: ENABLED       — axis is enabled and accepting commands\n  Bit 1: IN_POSITION   — position error < tolerance window\n  Bit 2: FAULT_ACTIVE  — any fault DTC is currently active\n  Bit 3: HOME_COMPLETE — homing sequence completed successfully\n  Bit 4: OVERTEMP      — motor temperature > 85 °C\n  Bit 5: OVERCURRENT   — current > rated peak (>1 s)",
+      "encoding": {
+        "bits": [
+          {
+            "bit": 0,
+            "name": "ENABLED"
+          },
+          {
+            "bit": 1,
+            "name": "IN_POSITION"
+          },
+          {
+            "bit": 2,
+            "name": "FAULT_ACTIVE"
+          },
+          {
+            "bit": 3,
+            "name": "HOME_COMPLETE"
+          },
+          {
+            "bit": 4,
+            "name": "OVERTEMP"
+          },
+          {
+            "bit": 5,
+            "name": "OVERCURRENT"
+          }
+        ],
+        "byte_order": "big",
+        "length": 1,
+        "type": "bitfield"
+      },
+      "id": "0xA004",
+      "length": 1,
+      "min_session": "default",
+      "name": "Axis0StatusBitmask",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read",
+        "write"
+      ],
+      "description": "Zero-position calibration offset in millidegrees. int32 big-endian. Added to raw encoder count to derive absolute position. Stored in NVM. Apply new offset via routine 0xFF01 (ApplyCalibration).",
+      "encoding": {
+        "byte_order": "big",
+        "length": 4,
+        "offset": 0,
+        "scale": 0.001,
+        "type": "int32",
+        "unit": "deg"
+      },
+      "id": "0xA010",
+      "length": 4,
+      "min_session": "extended",
+      "name": "Axis0PositionOffset",
+      "read_security_level": 0,
+      "write_security_level": 1
+    },
+    {
+      "access": [
+        "read",
+        "write"
+      ],
+      "description": "Software positive travel limit in millidegrees (int32 big-endian). DTC 0xA00301 activates when position exceeds this limit.",
+      "encoding": {
+        "byte_order": "big",
+        "length": 4,
+        "offset": 0,
+        "scale": 0.001,
+        "type": "int32",
+        "unit": "deg"
+      },
+      "id": "0xA011",
+      "length": 4,
+      "min_session": "extended",
+      "name": "Axis0SoftLimitPositive",
+      "read_security_level": 0,
+      "write_security_level": 1
+    },
+    {
+      "access": [
+        "read",
+        "write"
+      ],
+      "description": "Software negative travel limit in millidegrees (int32 big-endian). DTC 0xA00302 activates when position is below this limit.",
+      "encoding": {
+        "byte_order": "big",
+        "length": 4,
+        "offset": 0,
+        "scale": 0.001,
+        "type": "int32",
+        "unit": "deg"
+      },
+      "id": "0xA012",
+      "length": 4,
+      "min_session": "extended",
+      "name": "Axis0SoftLimitNegative",
+      "read_security_level": 0,
+      "write_security_level": 1
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Holding-brake output of axis 0 (simulated): 0x00 engaged (the safe state and the autonomous value), 0x01 released. SID 0x2F can hold it released for a bench test (shortTermAdjustment 0x01); the stack hands control back (the output returns to engaged) when the session ends: 10 01, S3 timeout, ECUReset. Control needs the extended session and SecurityAccess level 1.",
+      "encoding": {
+        "byte_order": "big",
+        "length": 1,
+        "type": "enum",
+        "values": [
+          {
+            "name": "ENGAGED",
+            "value": 0
+          },
+          {
+            "name": "RELEASED",
+            "value": 1
+          }
+        ]
+      },
+      "id": "0xA020",
+      "io_control": {
+        "security_level": 1
+      },
+      "length": 1,
+      "min_session": "extended",
+      "name": "Axis0BrakeOutput",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "encoding": {
+        "byte_order": "big",
+        "length": 1,
+        "type": "enum",
+        "values": [
+          {
+            "name": "default",
+            "value": 1
+          },
+          {
+            "name": "programming",
+            "value": 2
+          },
+          {
+            "name": "extended",
+            "value": 3
+          }
+        ]
+      },
+      "id": "0xF186",
+      "length": 1,
+      "min_session": "default",
+      "name": "ActiveDiagnosticSession",
+      "read_security_level": 0,
+      "served_by": "stack"
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Joint controller board serial number, 8 ASCII characters",
+      "encoding": {
+        "length": 8,
+        "type": "ascii"
+      },
+      "id": "0xF18C",
+      "length": 8,
+      "min_session": "default",
+      "name": "ControllerSerialNumber",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Robot serial number, 17 ASCII characters (ISO VIN field, repurposed)",
+      "encoding": {
+        "length": 17,
+        "type": "ascii"
+      },
+      "id": "0xF190",
+      "length": 17,
+      "min_session": "default",
+      "name": "RobotSerialNumber",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "description": "Axis 0 position for periodic push: int32 big-endian, millidegrees, identical to 0xA000. Subscribe with 2A <mode> 00 in an extended session.",
+      "encoding": {
+        "byte_order": "big",
+        "length": 4,
+        "offset": 0,
+        "scale": 0.001,
+        "type": "int32",
+        "unit": "deg"
+      },
+      "id": "0xF200",
+      "length": 4,
+      "min_session": "extended",
+      "name": "Axis0PeriodicPosition",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "encoding": {
+        "length": 4,
+        "type": "bytes"
+      },
+      "id": "0xFF00",
+      "length": 4,
+      "min_session": "default",
+      "name": "UDSVersionDataIdentifier",
+      "read_security_level": 0,
+      "served_by": "stack"
+    }
+  ],
+  "dtcs": [
+    {
+      "code": "0xA00101",
+      "description": "Axis 0 motor over-temperature (> 85 °C)",
+      "extended_data": [
+        {
+          "content": "occurrence_counter",
+          "length": 1,
+          "record_number": "0x01"
+        }
+      ],
+      "severity": "check_immediately",
+      "severity_byte": "0x81",
+      "snapshots": [
+        {
+          "data_length": 5,
+          "dids": [
+            "0xA003",
+            "0xA000"
+          ],
+          "name": "joint",
+          "record_number": "0x01",
+          "update": "latest"
+        }
+      ]
+    },
+    {
+      "code": "0xA00103",
+      "description": "Axis 0 encoder signal loss (no valid position update > 50 ms)",
+      "extended_data": [],
+      "severity": "check_immediately",
+      "severity_byte": "0x81",
+      "snapshots": []
+    },
+    {
+      "code": "0xA00201",
+      "description": "Axis 0 drive over-current (> rated peak)",
+      "extended_data": [],
+      "severity": "check_immediately",
+      "severity_byte": "0x81",
+      "snapshots": []
+    },
+    {
+      "code": "0xA00301",
+      "description": "Axis 0 positive soft limit exceeded",
+      "extended_data": [],
+      "severity": "check_at_next_halt",
+      "severity_byte": "0x41",
+      "snapshots": []
+    },
+    {
+      "code": "0xA00302",
+      "description": "Axis 0 negative soft limit exceeded",
+      "extended_data": [],
+      "severity": "check_at_next_halt",
+      "severity_byte": "0x41",
+      "snapshots": []
+    }
+  ],
+  "ecu": {
+    "description": "Joint controller ECU for a single-arm robot (1–2 servo axes). Exposes live joint state, fault history, and calibration parameters via ISO 14229 UDS over CAN. Compatible with standard automotive scan tools (CANoe, INCA, peak-can-tools) and Xaloqi EDS toolchain.",
+    "name": "RobotJointController",
+    "version": "1.0.0"
+  },
+  "generator": {
+    "name": "Xaloqi EDS codegen",
+    "version": "1.35.0"
+  },
+  "routines": [
+    {
+      "description": "Execute axis 0 homing sequence: move at reduced velocity until home sensor triggers, set position = 0 + Axis0PositionOffset. Blocks until complete (P2* response pending used for slow motion).",
+      "id": "0xFF00",
+      "min_session": "extended",
+      "name": "HomeAxis0",
+      "security_level": 1,
+      "support": [
+        "start",
+        "results"
+      ]
+    },
+    {
+      "description": "Apply and persist any pending calibration DIDs (0xA010–0xA012) to NVM. Changes written via DID 0x2E take effect in RAM immediately but are not persisted until this routine runs.",
+      "id": "0xFF01",
+      "min_session": "extended",
+      "name": "ApplyCalibration",
+      "security_level": 1,
+      "support": [
+        "start",
+        "results"
+      ]
+    },
+    {
+      "description": "Clear all DTC fault history (equivalent to UDS 0x14 for the full DTC group). Use when a fault has been diagnosed and repaired.",
+      "id": "0xFF02",
+      "min_session": "extended",
+      "name": "ClearFaultHistory",
+      "security_level": 1,
+      "support": [
+        "start"
+      ]
+    }
+  ],
+  "security_levels": [
+    {
+      "level": 1,
+      "request_seed": "0x01",
+      "send_key": "0x02"
+    }
+  ],
+  "services": [
+    {
+      "name": "DiagnosticSessionControl",
+      "security_level": 0,
+      "sessions": [
+        "default",
+        "programming",
+        "extended"
+      ],
+      "sid": "0x10"
+    },
+    {
+      "name": "ECUReset",
+      "security_level": 0,
+      "sessions": [
+        "default",
+        "programming",
+        "extended"
+      ],
+      "sid": "0x11"
+    },
+    {
+      "name": "ClearDiagnosticInformation",
+      "security_level": 0,
+      "sessions": [
+        "default",
+        "programming",
+        "extended"
+      ],
+      "sid": "0x14"
+    },
+    {
+      "name": "ReadDTCInformation",
+      "security_level": 0,
+      "sessions": [
+        "default",
+        "programming",
+        "extended"
+      ],
+      "sid": "0x19"
+    },
+    {
+      "item_access": "did",
+      "name": "ReadDataByIdentifier",
+      "security_level": 0,
+      "sessions": [
+        "default",
+        "programming",
+        "extended"
+      ],
+      "sid": "0x22"
+    },
+    {
+      "name": "ReadMemoryByAddress",
+      "security_level": 1,
+      "sessions": [
+        "programming"
+      ],
+      "sid": "0x23"
+    },
+    {
+      "name": "SecurityAccess",
+      "security_level": 0,
+      "sessions": [
+        "programming",
+        "extended"
+      ],
+      "sid": "0x27"
+    },
+    {
+      "name": "CommunicationControl",
+      "security_level": 0,
+      "sessions": [
+        "programming",
+        "extended"
+      ],
+      "sid": "0x28"
+    },
+    {
+      "item_access": "did",
+      "name": "ReadDataByPeriodicIdentifier",
+      "security_level": 0,
+      "sessions": [
+        "programming",
+        "extended"
+      ],
+      "sid": "0x2A"
+    },
+    {
+      "item_access": "did",
+      "name": "WriteDataByIdentifier",
+      "security_level": 1,
+      "sessions": [
+        "programming",
+        "extended"
+      ],
+      "sid": "0x2E"
+    },
+    {
+      "item_access": "did",
+      "name": "InputOutputControlByIdentifier",
+      "security_level": 1,
+      "sessions": [
+        "programming",
+        "extended"
+      ],
+      "sid": "0x2F"
+    },
+    {
+      "item_access": "routine",
+      "name": "RoutineControl",
+      "security_level": 0,
+      "sessions": [
+        "default",
+        "programming",
+        "extended"
+      ],
+      "sid": "0x31"
+    },
+    {
+      "name": "RequestDownload",
+      "security_level": 1,
+      "sessions": [
+        "programming"
+      ],
+      "sid": "0x34"
+    },
+    {
+      "name": "RequestUpload",
+      "security_level": 1,
+      "sessions": [
+        "programming"
+      ],
+      "sid": "0x35"
+    },
+    {
+      "name": "TransferData",
+      "security_level": 1,
+      "sessions": [
+        "programming"
+      ],
+      "sid": "0x36"
+    },
+    {
+      "name": "RequestTransferExit",
+      "security_level": 1,
+      "sessions": [
+        "programming"
+      ],
+      "sid": "0x37"
+    },
+    {
+      "name": "WriteMemoryByAddress",
+      "security_level": 1,
+      "sessions": [
+        "programming"
+      ],
+      "sid": "0x3D"
+    },
+    {
+      "name": "TesterPresent",
+      "security_level": 0,
+      "sessions": [
+        "default",
+        "programming",
+        "extended"
+      ],
+      "sid": "0x3E"
+    },
+    {
+      "name": "ControlDTCSetting",
+      "security_level": 0,
+      "sessions": [
+        "programming",
+        "extended"
+      ],
+      "sid": "0x85"
+    }
+  ],
+  "sessions": [
+    {
+      "id": "0x01",
+      "name": "default"
+    },
+    {
+      "id": "0x02",
+      "name": "programming"
+    },
+    {
+      "id": "0x03",
+      "name": "extended"
+    }
+  ],
+  "timing": {
+    "p2_server_max_ms": 25,
+    "p2_star_server_max_ms": 5000,
+    "s3_server_timeout_ms": 5000
+  },
+  "transport": {
+    "can": {
+      "fd": false,
+      "fd_brs": false,
+      "fd_tx_dl": 8,
+      "functional_request_id": "0x7DF",
+      "periodic_response_id": "0x5E8",
+      "request_id": "0x7E0",
+      "request_id_extended": false,
+      "response_id": "0x7E8",
+      "response_id_extended": false
+    },
+    "kind": "can"
+  }
+}

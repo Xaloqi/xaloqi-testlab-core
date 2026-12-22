@@ -129,6 +129,21 @@ class DtcStatusMask(enum.IntFlag):
     ALL                            = 0xFF
 
 
+def _max_block_data_len(resp: bytes) -> Optional[int]:
+    """Data bytes per 0x36 block from a 0x34 positive answer, or None.
+
+    [0x74, lengthFormatIdentifier, maxNumberOfBlockLength...]: the high nibble
+    of lengthFormatIdentifier is the length's byte count (ISO 14229-1).
+    """
+    if len(resp) < 3 or resp[0] != 0x74:
+        return None
+    n = resp[1] >> 4
+    if n == 0 or len(resp) < 2 + n:
+        return None
+    max_len = int.from_bytes(resp[2:2 + n], "big")
+    return max_len - 2 if max_len > 2 else None
+
+
 class CommControlType(enum.IntEnum):
     ENABLE_RX_TX          = 0x00
     ENABLE_RX_DISABLE_TX  = 0x01
@@ -1427,8 +1442,17 @@ class UdsTester:
         block_size: int = 0xFFF,
         progress_cb: Optional[Callable[[int, int], None]] = None,
     ) -> UdsResponse:
-        """Complete firmware transfer: request_download + N*transfer_data + transfer_exit."""
-        await self.request_download(memory_address, len(data))
+        """Complete firmware transfer: request_download + N*transfer_data + transfer_exit.
+
+        Blocks carry at most `block_size` bytes, and never more than the ECU's
+        maxNumberOfBlockLength from the 0x34 answer allows: that length counts
+        the SID and the blockSequenceCounter, so a block carries it minus 2
+        (an EDS ECU: 0x0102, 256 bytes; TestLab#159).
+        """
+        resp = await self.request_download(memory_address, len(data))
+        ecu_max = _max_block_data_len(resp.raw)
+        if ecu_max is not None:
+            block_size = min(block_size, ecu_max)
 
         total = len(data)
         sent = 0

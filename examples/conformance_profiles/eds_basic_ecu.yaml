@@ -61,7 +61,7 @@ security:
 dtcs:
   codes: [0xC00100, 0xC00200]
   availability_mask: 0xFF                # EDS default; basic_ecu configures none
-  clear_session: 0x03                    # EDS's default access table serves 0x14 outside default only (core/uds_access_table.c)
+  clear_session: 0x03                    # EDS serves 0x14 in every session since v1.34.0 (EDS#724); 0x03 also suits older ECUs
 
 pending:                                 # bench RID 0xF0F0: 3 steps of 50 ms (platform/zephyr/bench_slow_routine.c)
   request: "31 01 F0 F0 03 05"

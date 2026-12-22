@@ -1,0 +1,780 @@
+{
+ "model": {
+  "source": "EDS dab893d harness build of examples/robot_joint_controller_ecu; config is robot_joint_controller_ecu_diagnostics_config.yaml",
+  "probes": [
+   {
+    "name": "19 0A",
+    "steps": [],
+    "request": "190A",
+    "stack": "590AFFA0010150A0020150A0010350A0030150A0030250"
+   },
+   {
+    "name": "19 08 FF FF",
+    "steps": [],
+    "request": "1908FFFF",
+    "stack": "5908FF8100A00101508100A00201508100A00103504100A00301504100A0030250"
+   },
+   {
+    "name": "19 04 A0 01 01 FF",
+    "steps": [],
+    "request": "1904A00101FF",
+    "stack": "5904A0010150"
+   },
+   {
+    "name": "19 04 A0 01 01 01",
+    "steps": [],
+    "request": "1904A0010101",
+    "stack": "5904A0010150"
+   },
+   {
+    "name": "19 04 A0 02 01 01",
+    "steps": [],
+    "request": "1904A0020101",
+    "stack": "7F1931"
+   },
+   {
+    "name": "19 06 A0 01 01 FF",
+    "steps": [],
+    "request": "1906A00101FF",
+    "stack": "5906A0010150"
+   },
+   {
+    "name": "19 06 A0 01 01 01",
+    "steps": [],
+    "request": "1906A0010101",
+    "stack": "5906A0010150"
+   },
+   {
+    "name": "19 16 01",
+    "steps": [],
+    "request": "191601",
+    "stack": "591601"
+   },
+   {
+    "name": "19 16 02",
+    "steps": [],
+    "request": "191602",
+    "stack": "7F1931"
+   },
+   {
+    "name": "19 16 F0",
+    "steps": [],
+    "request": "1916F0",
+    "stack": "7F1931"
+   },
+   {
+    "name": "19 1A 01",
+    "steps": [],
+    "request": "191A01",
+    "stack": "591AFF01A0010150"
+   },
+   {
+    "name": "19 1A 02",
+    "steps": [],
+    "request": "191A02",
+    "stack": "591AFF"
+   },
+   {
+    "name": "19 1A 00",
+    "steps": [],
+    "request": "191A00",
+    "stack": "7F1931"
+   },
+   {
+    "name": "19 55 00",
+    "steps": [],
+    "request": "195500",
+    "stack": "7F1912"
+   },
+   {
+    "name": "22 F186",
+    "steps": [],
+    "request": "22F186",
+    "stack": "62F18601"
+   },
+   {
+    "name": "22 FF00",
+    "steps": [],
+    "request": "22FF00",
+    "stack": "62FF0003000000"
+   },
+   {
+    "name": "10 03 | 2A 01 00",
+    "steps": [
+     "10 03"
+    ],
+    "request": "2A0100",
+    "stack": "6A"
+   },
+   {
+    "name": "10 03 | 2A 03 00",
+    "steps": [
+     "10 03"
+    ],
+    "request": "2A0300",
+    "stack": "6A"
+   },
+   {
+    "name": "10 03 | 2A 01 01",
+    "steps": [
+     "10 03"
+    ],
+    "request": "2A0101",
+    "stack": "7F2A31"
+   },
+   {
+    "name": "10 03 | 2A 01 00 01",
+    "steps": [
+     "10 03"
+    ],
+    "request": "2A010001",
+    "stack": "6A"
+   },
+   {
+    "name": "10 03 | 2A 05 00",
+    "steps": [
+     "10 03"
+    ],
+    "request": "2A0500",
+    "stack": "7F2A31"
+   },
+   {
+    "name": "2A 01 00",
+    "steps": [],
+    "request": "2A0100",
+    "stack": "7F2A7F"
+   },
+   {
+    "name": "10 03 | 2F A0 20 00",
+    "steps": [
+     "10 03"
+    ],
+    "request": "2FA02000",
+    "stack": "7F2F33"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 20 00",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA02000",
+    "stack": "6FA0200000"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 20 01",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA02001",
+    "stack": "6FA0200100"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 20 02",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA02002",
+    "stack": "6FA0200200"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 20 03 01",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA0200301",
+    "stack": "6FA0200300"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 20 03",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA02003",
+    "stack": "7F2F13"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 20 03 01 02",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA020030102",
+    "stack": "7F2F13"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 20 04",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA02004",
+    "stack": "7F2F31"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 20 00 01",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA0200001",
+    "stack": "7F2F13"
+   },
+   {
+    "name": "10 03, UNLOCK | 2F A0 10 00",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "2FA01000",
+    "stack": "7F2F31"
+   },
+   {
+    "name": "10 03, UNLOCK, 2F A0 20 03 01 | 22 A0 20",
+    "steps": [
+     "10 03",
+     "UNLOCK",
+     "2F A0 20 03 01"
+    ],
+    "request": "22A020",
+    "stack": "62A02000"
+   },
+   {
+    "name": "10 03, UNLOCK | 31 01 FF00",
+    "steps": [
+     "10 03",
+     "UNLOCK"
+    ],
+    "request": "3101FF00",
+    "stack": "7101FF00"
+   },
+   {
+    "name": "10 03, UNLOCK, 31 01 FF00 | 31 03 FF00",
+    "steps": [
+     "10 03",
+     "UNLOCK",
+     "31 01 FF00"
+    ],
+    "request": "3103FF00",
+    "stack": "7103FF00"
+   }
+  ]
+ },
+ "source": "EDS dab893d harness build of examples/basic_ecu",
+ "class": "hex = the stack's exact answer; pos / none / NRC:xx where it carries a fresh seed",
+ "probes": [
+  {
+   "name": "22 F186",
+   "steps": [],
+   "request": "22F186",
+   "stack": "62F18601"
+  },
+  {
+   "name": "10 03 | 22 F186",
+   "steps": [
+    "10 03"
+   ],
+   "request": "22F186",
+   "stack": "62F18603"
+  },
+  {
+   "name": "10 02 | 22 F186",
+   "steps": [
+    "10 02"
+   ],
+   "request": "22F186",
+   "stack": "62F18602"
+  },
+  {
+   "name": "22 FF00",
+   "steps": [],
+   "request": "22FF00",
+   "stack": "62FF0003000000"
+  },
+  {
+   "name": "10 03 | 22 F190 F186",
+   "steps": [
+    "10 03"
+   ],
+   "request": "22F190F186",
+   "stack": "62F1900000000000000000000000000000000000F18603"
+  },
+  {
+   "name": "10 03, UNLOCK | 2E F186 03",
+   "steps": [
+    "10 03",
+    "UNLOCK"
+   ],
+   "request": "2EF18603",
+   "stack": "7F2E31"
+  },
+  {
+   "name": "10 03",
+   "steps": [],
+   "request": "1003",
+   "stack": "5003001901F4"
+  },
+  {
+   "name": "11 01",
+   "steps": [],
+   "request": "1101",
+   "stack": "5101"
+  },
+  {
+   "name": "19 01 FF",
+   "steps": [],
+   "request": "1901FF",
+   "stack": "5901FF010002"
+  },
+  {
+   "name": "19 02 FF",
+   "steps": [],
+   "request": "1902FF",
+   "stack": "5902FFC0010050C0020050"
+  },
+  {
+   "name": "19 03",
+   "steps": [],
+   "request": "1903",
+   "stack": "5903"
+  },
+  {
+   "name": "19 04 C0 01 00 FF",
+   "steps": [],
+   "request": "1904C00100FF",
+   "stack": "5904C0010050"
+  },
+  {
+   "name": "19 04 C0 01 00 01",
+   "steps": [],
+   "request": "1904C0010001",
+   "stack": "7F1931"
+  },
+  {
+   "name": "19 04 12 34 56 FF",
+   "steps": [],
+   "request": "1904123456FF",
+   "stack": "7F1931"
+  },
+  {
+   "name": "19 06 C0 01 00 FF",
+   "steps": [],
+   "request": "1906C00100FF",
+   "stack": "5906C0010050"
+  },
+  {
+   "name": "19 06 C0 01 00 FE",
+   "steps": [],
+   "request": "1906C00100FE",
+   "stack": "7F1931"
+  },
+  {
+   "name": "19 07 FF FF",
+   "steps": [],
+   "request": "1907FFFF",
+   "stack": "5907FF010002"
+  },
+  {
+   "name": "19 08 FF FF",
+   "steps": [],
+   "request": "1908FFFF",
+   "stack": "5908FF4100C00100502100C0020050"
+  },
+  {
+   "name": "19 08 20 FF",
+   "steps": [],
+   "request": "190820FF",
+   "stack": "5908FF2100C0020050"
+  },
+  {
+   "name": "19 09 C0 01 00",
+   "steps": [],
+   "request": "1909C00100",
+   "stack": "5909FF4100C0010050"
+  },
+  {
+   "name": "19 09 12 34 56",
+   "steps": [],
+   "request": "1909123456",
+   "stack": "7F1931"
+  },
+  {
+   "name": "19 0A",
+   "steps": [],
+   "request": "190A",
+   "stack": "590AFFC0010050C0020050"
+  },
+  {
+   "name": "19 0B",
+   "steps": [],
+   "request": "190B",
+   "stack": "590BFF"
+  },
+  {
+   "name": "19 0E",
+   "steps": [],
+   "request": "190E",
+   "stack": "590EFF"
+  },
+  {
+   "name": "19 14",
+   "steps": [],
+   "request": "1914",
+   "stack": "5914"
+  },
+  {
+   "name": "19 15",
+   "steps": [],
+   "request": "1915",
+   "stack": "5915FF"
+  },
+  {
+   "name": "19 16 01",
+   "steps": [],
+   "request": "191601",
+   "stack": "7F1912"
+  },
+  {
+   "name": "19 1A 01",
+   "steps": [],
+   "request": "191A01",
+   "stack": "7F1912"
+  },
+  {
+   "name": "19 55 00",
+   "steps": [],
+   "request": "195500",
+   "stack": "7F1912"
+  },
+  {
+   "name": "19 0B FF",
+   "steps": [],
+   "request": "190BFF",
+   "stack": "7F1913"
+  },
+  {
+   "name": "19 05",
+   "steps": [],
+   "request": "1905",
+   "stack": "7F1912"
+  },
+  {
+   "name": "19 02 FF 00",
+   "steps": [],
+   "request": "1902FF00",
+   "stack": "7F1913"
+  },
+  {
+   "name": "19 04 C0 01 00",
+   "steps": [],
+   "request": "1904C00100",
+   "stack": "7F1913"
+  },
+  {
+   "name": "10 03 | 14 C0 01 00",
+   "steps": [
+    "10 03"
+   ],
+   "request": "14C00100",
+   "stack": "54"
+  },
+  {
+   "name": "14 12 34 56",
+   "steps": [],
+   "request": "14123456",
+   "stack": "7F1431"
+  },
+  {
+   "name": "14 FF FF FF | 19 02 FF",
+   "steps": [
+    "14 FF FF FF"
+   ],
+   "request": "1902FF",
+   "stack": "5902FFC0010050C0020050"
+  },
+  {
+   "name": "10 03 | 27 01",
+   "steps": [
+    "10 03"
+   ],
+   "request": "2701",
+   "stack": "pos"
+  },
+  {
+   "name": "10 03, 27 01 | 27 02 00000000",
+   "steps": [
+    "10 03",
+    "27 01"
+   ],
+   "request": "270200000000",
+   "stack": "7F2735"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01 | 27 02 00000000",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01"
+   ],
+   "request": "270200000000",
+   "stack": "7F2735"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01, 27 02 00000000, 27 01 | 27 02 00000000",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "27 01"
+   ],
+   "request": "270200000000",
+   "stack": "7F2736"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01, 27 02 00000000, 27 01, 27 02 00000000 | 27 01",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000"
+   ],
+   "request": "2701",
+   "stack": "7F2737"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01, 27 02 00000000, 27 01, 27 02 00000000 | 27 02 00000000",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000"
+   ],
+   "request": "270200000000",
+   "stack": "7F2724"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01, 27 02 00000000, 27 01, 27 02 00000000 | 27 03",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000"
+   ],
+   "request": "2703",
+   "stack": "7F2737"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01, 27 02 00000000, 27 01, 27 02 00000000, 10 01, 10 03 | 27 01",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "10 01",
+    "10 03"
+   ],
+   "request": "2701",
+   "stack": "7F2737"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01, 27 02 00000000, 27 01, 27 02 00000000, 11 01, 10 03 | 27 01",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "11 01",
+    "10 03"
+   ],
+   "request": "2701",
+   "stack": "7F2737"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01, 27 02 00000000 | 27 01",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000"
+   ],
+   "request": "2701",
+   "stack": "pos"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 27 01, 27 02 00000000, UNLOCK, 10 03, 27 01, 27 02 00000000 | 27 01",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01",
+    "27 02 00000000",
+    "UNLOCK",
+    "10 03",
+    "27 01",
+    "27 02 00000000"
+   ],
+   "request": "2701",
+   "stack": "pos"
+  },
+  {
+   "name": "10 03, 27 01, 27 02 00000000, 10 01, 10 03, 27 01, 27 02 00000000, 27 01 | 27 02 00000000",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "10 01",
+    "10 03",
+    "27 01",
+    "27 02 00000000",
+    "27 01"
+   ],
+   "request": "270200000000",
+   "stack": "7F2736"
+  },
+  {
+   "name": "10 03, 27 01 | 27 04 00000000",
+   "steps": [
+    "10 03",
+    "27 01"
+   ],
+   "request": "270400000000",
+   "stack": "7F2724"
+  },
+  {
+   "name": "10 03, 27 01, 27 04 00000000, 27 01, 27 04 00000000, 27 01 | 27 04 00000000",
+   "steps": [
+    "10 03",
+    "27 01",
+    "27 04 00000000",
+    "27 01",
+    "27 04 00000000",
+    "27 01"
+   ],
+   "request": "270400000000",
+   "stack": "7F2736"
+  },
+  {
+   "name": "10 03, 27 02 00000000, 27 02 00000000, 27 01 | 27 02 00000000",
+   "steps": [
+    "10 03",
+    "27 02 00000000",
+    "27 02 00000000",
+    "27 01"
+   ],
+   "request": "270200000000",
+   "stack": "7F2735"
+  },
+  {
+   "name": "10 02, UNLOCK | 34 00 44 08020000 00000010",
+   "steps": [
+    "10 02",
+    "UNLOCK"
+   ],
+   "request": "3400440802000000000010",
+   "stack": "74200102"
+  },
+  {
+   "name": "10 02, UNLOCK, 34 00 44 08020000 00001000 | 36 01 AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA",
+   "steps": [
+    "10 02",
+    "UNLOCK",
+    "34 00 44 08020000 00001000"
+   ],
+   "request": "3601AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "stack": "7601"
+  },
+  {
+   "name": "10 02, UNLOCK, 34 00 44 08020000 00001000 | 36 01 AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA AA",
+   "steps": [
+    "10 02",
+    "UNLOCK",
+    "34 00 44 08020000 00001000"
+   ],
+   "request": "3601AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "stack": "7F3613"
+  },
+  {
+   "name": "10 03 | 31 01 FF00",
+   "steps": [
+    "10 03"
+   ],
+   "request": "3101FF00",
+   "stack": "7101FF00"
+  },
+  {
+   "name": "10 03, 31 01 FF00 | 31 03 FF00",
+   "steps": [
+    "10 03",
+    "31 01 FF00"
+   ],
+   "request": "3103FF00",
+   "stack": "7103FF00"
+  },
+  {
+   "name": "10 02, UNLOCK | 31 01 FF10",
+   "steps": [
+    "10 02",
+    "UNLOCK"
+   ],
+   "request": "3101FF10",
+   "stack": "7101FF10"
+  },
+  {
+   "name": "10 03, UNLOCK | 31 01 FF01",
+   "steps": [
+    "10 03",
+    "UNLOCK"
+   ],
+   "request": "3101FF01",
+   "stack": "7101FF01"
+  },
+  {
+   "name": "10 03 | 31 01 FF00 AABB",
+   "steps": [
+    "10 03"
+   ],
+   "request": "3101FF00AABB",
+   "stack": "7101FF00"
+  },
+  {
+   "name": "10 03 | 2A 01 00",
+   "steps": [
+    "10 03"
+   ],
+   "request": "2A0100",
+   "stack": "7F2A31"
+  },
+  {
+   "name": "10 03, UNLOCK | 2F F187 00",
+   "steps": [
+    "10 03",
+    "UNLOCK"
+   ],
+   "request": "2FF18700",
+   "stack": "7F2F31"
+  }
+ ]
+}
