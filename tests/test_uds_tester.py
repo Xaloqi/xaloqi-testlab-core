@@ -597,7 +597,8 @@ async def test_request_upload_happy_path():
 
 @pytest.mark.asyncio
 async def test_request_upload_wrong_positive_sid_raises():
-    """A positive response with the wrong SID (not 0x75) is a TransportError."""
+    """A positive response with the wrong SID (not 0x75) is not the answer: it is
+    queued as unsolicited and the request times out (TestLab#175)."""
     tester_bus, ecu_bus = VirtualBus.pair("test_upload_badsid")
     stop = asyncio.Event()
     req = bytes([0x35, 0x00, 0x44]) + (0).to_bytes(4, "big") + (0x10).to_bytes(4, "big")
@@ -605,8 +606,9 @@ async def test_request_upload_wrong_positive_sid_raises():
     ecu_task = asyncio.create_task(simple_ecu(ecu_bus, responses, stop))
     try:
         async with UdsTester(tester_bus, rx_id=0x7E8, tx_id=0x7DF, keepalive=False) as ecu:
-            with pytest.raises(TransportError):
+            with pytest.raises(UdsTimeoutError):
                 await ecu.request_upload(0x00000000, 0x10)
+            assert await ecu.wait_unsolicited(0.05) == bytes([0x74, 0x20, 0x0F, 0xFF])
     finally:
         stop.set()
         ecu_task.cancel()

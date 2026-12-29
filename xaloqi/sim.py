@@ -19,7 +19,7 @@ but Python. Three ways to use it:
 
     # DIDs, routines and DTCs of a real ECU instead of the built-in set
     # (TestLab#95). testlab-run builds this model by default when --config has
-    # a `dids:` list; --sim-builtin keeps the built-in set (deprecated):
+    # a `dids:` list (a UDS --virtual run without one is an error since 1.8.0):
     xaloqi-sim --config diagnostics_config.yaml --interface vcan0
     xaloqi-sim --description ecu.eds_description.json --interface vcan0
     testlab-run --virtual --config diagnostics_config.yaml ...
@@ -130,6 +130,11 @@ class DtcSpec:
     severity: int = 0x41
     snapshots: frozenset = frozenset()      # DTCSnapshot record numbers
     extended: frozenset = frozenset()       # DTCExtendedData record numbers
+    stored: frozenset = frozenset()         # DTCStoredData record numbers (0x19 0x05)
+    # Extended-data records with `content: aging_counter` (EDS#827): always
+    # stored, 1 byte, the DTC's aging counter. The simulator runs no operation
+    # cycles, so the counter stays 0 ("0 before the first failure").
+    aging: frozenset = frozenset()
 
 
 class EcuModel:
@@ -145,7 +150,7 @@ class EcuModel:
     unknown / read-only DID (0x31), session too low (0x31), data length (0x13),
     SecurityAccess level (0x33), write range (0x31), routine sub-functions
     (0x12), results before start (0x24); periodic (0xF2xx) and IO-controlled
-    DIDs for 0x2A / 0x2F; the configured DTCs and their snapshot and
+    DIDs for 0x2A / 0x2F, and the 0x2A messages on `can.periodic_tx_can_id`; the configured DTCs and their snapshot and
     extended-data record numbers for 0x19. Tied to the compiled stack by
     core/tests/test_sim_config_model.py (TestLab#95, #102).
     """
@@ -153,7 +158,9 @@ class EcuModel:
     def __init__(self, dids: dict[int, DidSpec], routines: dict[int, RoutineSpec],
                  dtcs: dict[int, DtcSpec] | None = None,
                  services: dict[int, tuple[frozenset, int]] | None = None,
-                 functional_group: int | None = None, source: str = "") -> None:
+                 functional_group: int | None = None, source: str = "",
+                 periodic_can_id: int | None = None,
+                 periodic_can_id_known: bool = False) -> None:
         self.dids = dids
         self.routines = routines
         self.dtcs = dtcs or {}
@@ -162,10 +169,20 @@ class EcuModel:
         self.services = services
         self.functional_group = functional_group   # WWH-OBD group: enables 0x19 0x55
         self.source = source
+        # CAN ID the 0x2A periodic messages go out on (`can.periodic_tx_can_id`);
+        # None, as on the stack, means a request that would schedule one is 0x22,
+        # but only where the source says: a config knows its CAN IDs, an
+        # eds_description.json does not carry them (answers 0x2A, sends nothing).
+        self.periodic_can_id = periodic_can_id
+        self.periodic_can_id_known = periodic_can_id_known
 
     @property
     def has_extended_data(self) -> bool:
         return any(d.extended for d in self.dtcs.values())
+
+    @property
+    def has_stored_data(self) -> bool:
+        return any(d.stored for d in self.dtcs.values())
 
     @staticmethod
     def _add_stack_dids(dids: dict[int, DidSpec]) -> None:
@@ -203,17 +220,31 @@ class EcuModel:
                 level=int(r.get("security_level", 0)), support=support)
         snap_numbers = {s.get("name"): _num(s["record_number"])
                         for s in config.get("dtc_snapshots") or [] if "record_number" in s}
+        # dtc_stored_data is the layout (EDS#734); a DTC's `stored_data` names
+        # records of it, as EDS counts them (a number the layout lacks is no record).
+        stored_numbers = {_num(s["record_number"])
+                          for s in config.get("dtc_stored_data") or [] if "record_number" in s}
+        aging_numbers = {_num(e["record_number"]) for e in config.get("dtc_extended_data") or []
+                         if isinstance(e, dict) and "record_number" in e
+                         and e.get("content") == "aging_counter"}
         dtcs = {}
         for t in config.get("dtcs") or []:
             if not isinstance(t, dict) or "code" not in t:
                 continue
+            extended = frozenset(_num(x) for x in t.get("extended_data") or [])
             dtcs[_num(t["code"])] = DtcSpec(
                 severity=_severity(t.get("severity", "check_at_next_halt")),
                 snapshots=frozenset(snap_numbers[n] for n in t.get("snapshots") or [] if n in snap_numbers),
-                extended=frozenset(_num(x) for x in t.get("extended_data") or []))
+                extended=extended,
+                stored=frozenset(n for n in (_num(x) for x in t.get("stored_data") or [])
+                                 if n in stored_numbers),
+                aging=extended & aging_numbers)
         wwh = config.get("wwh_obd") or {}
         group = _num(wwh["functional_group"]) if isinstance(wwh, dict) and "functional_group" in wwh else None
-        return cls(dids, routines, dtcs, functional_group=group, source=source)
+        can = config.get("can") if isinstance(config.get("can"), dict) else {}
+        periodic_id = _num(can["periodic_tx_can_id"]) if can.get("periodic_tx_can_id") else None
+        return cls(dids, routines, dtcs, functional_group=group, source=source,
+                   periodic_can_id=periodic_id, periodic_can_id_known=True)
 
     @classmethod
     def from_description(cls, description, source: str = "") -> "EcuModel":
@@ -259,7 +290,10 @@ class EcuModel:
             dtcs[_num(t["code"])] = DtcSpec(
                 severity=_severity(sev),
                 snapshots=frozenset(_num(s["record_number"]) for s in t.get("snapshots") or []),
-                extended=frozenset(_num(e["record_number"]) for e in t.get("extended_data") or []))
+                extended=frozenset(_num(e["record_number"]) for e in t.get("extended_data") or []),
+                stored=frozenset(_num(e["record_number"]) for e in t.get("stored_data") or []),
+                aging=frozenset(_num(e["record_number"]) for e in t.get("extended_data") or []
+                                if e.get("content") == "aging_counter"))
         services = None
         if description.get("services"):
             services = {_num(s["sid"]): (frozenset(_session(x) for x in s.get("sessions", [])),
@@ -289,6 +323,9 @@ class EcuState:
         self.unlocked_levels: set[int] = set()   # SecurityAccess levels unlocked
         self.pending_seed_level: int | None = None  # seed sent, key not yet received
         self.transfer: dict | None = None  # active 0x34 download: size, received, next_seq
+        # 0x2A subscriptions: periodicDataIdentifier (low byte of 0xF2xx) ->
+        # [interval in s, time the next message is due, on the state's clock]
+        self.periodic: dict[int, list[float]] = {}
         self.dtcs: list[tuple[int, int]] = []          # (code, status_mask)
         self.fault_counters: dict[int, int] = {}       # code → fault detection counter
         self.permanent_dtcs: set[int] = set()          # codes marked permanent
@@ -330,6 +367,7 @@ class EcuState:
 
     def reset(self) -> None:
         self.session = 0x01
+        self.periodic.clear()
         self.routines_started.clear()
         self.relock()
 
@@ -486,6 +524,8 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
         # download (EDS#442).
         state.session = sub
         state.relock()
+        if sub == 0x01:
+            state.periodic.clear()         # back to default cancels every 0x2A subscription
         return bytes([0x50, sub, 0x00, 0x19, 0x01, 0xF4])
 
     # 0x11 ECUReset
@@ -627,27 +667,42 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
     # model's; without a model there are none, so starting is out of range, as
     # on an EDS ECU with none configured. A periodic DID not readable in this
     # session is skipped, a security level not unlocked is 0x33 (EDS#466).
-    # No periodic frames are ever sent.
+    # Scheduling needs the periodic CAN ID (`can.periodic_tx_can_id`), else
+    # 0x22 as on the stack (EDS#546). The messages themselves are produced by
+    # periodic_due(), which the serving loops call: UUDT [pDID, data] on that
+    # CAN ID, no PCI byte, the first at once after the positive response.
+    # The data is the DID's current value (the simulator has no live source).
     if sid == 0x2A:
         # Length before the transmissionMode value (EDS#722): only stopSending
         # (0x04) may come without a periodic DID.
         if len(pdu) < 2:
             return _nrc(0x2A, 0x13)
         if pdu[1] == 0x04:
+            if len(pdu) == 2:
+                state.periodic.clear()
+            for pid in pdu[2:]:
+                state.periodic.pop(pid, None)
             return bytes([0x6A])
         if len(pdu) < 3:
             return _nrc(0x2A, 0x13)
         if not 0x01 <= pdu[1] <= 0x03 or state.model is None:
             return _nrc(0x2A, 0x31)
-        supported = 0
+        supported = []
         for pid in dict.fromkeys(pdu[2:]):
             spec = state.model.dids.get(0xF200 | pid)
             if spec is None or not spec.readable or state.session < spec.min_session:
                 continue
             if spec.read_level and spec.read_level not in state.unlocked_levels:
                 return _nrc(0x2A, 0x33)
-            supported += 1
-        return bytes([0x6A]) if supported else _nrc(0x2A, 0x31)
+            supported.append(pid)
+        if not supported:
+            return _nrc(0x2A, 0x31)
+        if state.model.periodic_can_id is None and state.model.periodic_can_id_known:
+            return _nrc(0x2A, 0x22)
+        now = state.clock()
+        for pid in supported:       # a re-subscribe changes the rate in place
+            state.periodic[pid] = [_PERIODIC_INTERVAL_S[pdu[1]], now]
+        return bytes([0x6A])
 
     # 0x2E WriteDataByIdentifier
     if sid == 0x2E:
@@ -835,8 +890,10 @@ def _dispatch(pdu: bytes, state: EcuState) -> bytes | None:
 # 0x19 ReadDTCInformation, as the EDS stack serves it (core/uds_services/
 # service_0x19.c, v1.35.0). Every sub-function has an exact request length
 # (0x13 otherwise). 0x16 and 0x1A need extended-data records in the model,
-# 0x55 a WWH-OBD functional group; without them they are 0x12, as 0x05 is.
-# The simulator never stores snapshot or extended data, and never records a
+# 0x55 a WWH-OBD functional group, 0x05 stored-data records; without them they
+# are 0x12.
+# The simulator never stores snapshot or extended data (an aging_counter
+# record, always stored, reads 0: EDS#827), and never records a
 # first / most recent failed or confirmed DTC, so those answers carry headers
 # only. Tied to the stack by core/tests/test_sim_request_shape.py and
 # test_sim_config_model.py (TestLab#102).
@@ -846,7 +903,7 @@ _AVAILABILITY_MASK = 0xFF
 _DTC_FORMAT_ISO14229 = 0x01
 _DTC_FORMAT_J2012_DA_04 = 0x04
 _DTC_FUNCTIONAL_UNIT = 0x00
-_19_LENGTH = {0x01: 3, 0x02: 3, 0x03: 2, 0x04: 6, 0x06: 6, 0x07: 4, 0x08: 4, 0x09: 5,
+_19_LENGTH = {0x01: 3, 0x02: 3, 0x03: 2, 0x04: 6, 0x05: 3, 0x06: 6, 0x07: 4, 0x08: 4, 0x09: 5,
               0x0A: 2, 0x0B: 2, 0x0C: 2, 0x0D: 2, 0x0E: 2, 0x14: 2, 0x15: 2,
               0x16: 3, 0x1A: 3, 0x55: 3}
 
@@ -860,6 +917,8 @@ def _read_dtc_information(pdu: bytes, state: "EcuState") -> bytes:
         return _nrc(0x19, 0x12)
     # Checked before the length, as the stack does
     if sub in (0x16, 0x1A) and not (model is not None and model.has_extended_data):
+        return _nrc(0x19, 0x12)
+    if sub == 0x05 and not (model is not None and model.has_stored_data):
         return _nrc(0x19, 0x12)
     if sub == 0x55 and group is None:
         return _nrc(0x19, 0x12)
@@ -893,7 +952,17 @@ def _read_dtc_information(pdu: bytes, state: "EcuState") -> bytes:
             specs[code].extended if code in specs else frozenset())
         if rec != 0xFF and rec not in numbers:
             return _nrc(0x19, 0x31)
-        return head + code.to_bytes(3, "big") + bytes([status])   # nothing stored
+        out = head + code.to_bytes(3, "big") + bytes([status])    # nothing captured
+        if sub == 0x06 and code in specs:
+            # an aging_counter record is always stored: recNo + the counter (0)
+            aging = sorted(specs[code].aging) if rec == 0xFF else [r for r in [rec] if r in specs[code].aging]
+            out += b"".join(bytes([r, 0x00]) for r in aging)
+        return out
+    if sub == 0x05:
+        rec = pdu[2]
+        if rec != 0xFF and not any(rec in d.stored for d in specs.values()):
+            return _nrc(0x19, 0x31)
+        return head + bytes([rec])                  # supported, nothing stored
     if sub in (0x07, 0x08):
         sev_mask, st_mask = pdu[2], pdu[3] & _AVAILABILITY_MASK
         matched = [(c, st) for c, st in state.dtcs if st & st_mask and severity(c) & sev_mask]
@@ -922,7 +991,10 @@ def _read_dtc_information(pdu: bytes, state: "EcuState") -> bytes:
         rec = pdu[2]
         if rec > 0xEF or not any(rec in d.extended for d in specs.values()):
             return _nrc(0x19, 0x31)
-        return head + bytes([rec])                  # supported, nothing stored
+        # supported; only an aging_counter record is stored (DTC, status, counter 0)
+        return head + bytes([rec]) + b"".join(
+            c.to_bytes(3, "big") + bytes([st, 0x00]) for c, st in state.dtcs
+            if c in specs and rec in specs[c].aging)
     if sub == 0x1A:
         rec = pdu[2]
         if not 0x01 <= rec <= 0xFD:
@@ -934,6 +1006,46 @@ def _read_dtc_information(pdu: bytes, state: "EcuState") -> bytes:
         return _nrc(0x19, 0x31)
     return head + bytes([group, _AVAILABILITY_MASK, _DTC_FORMAT_J2012_DA_04]) + records(
         [(c, st) for c, st in state.dtcs if c in state.permanent_dtcs])
+
+
+# ---------------------------------------------------------------------------
+# 0x2A periodic messages
+# ---------------------------------------------------------------------------
+
+# transmissionMode -> interval in seconds: the stack's slow / medium / fast.
+_PERIODIC_INTERVAL_S = {0x01: 1.0, 0x02: 0.1, 0x03: 0.01}
+
+
+def periodic_due(state: EcuState, now: float | None = None) -> list[bytes]:
+    """Periodic messages due at `now`, as ``[pDID, data...]`` (UUDT, no PCI).
+
+    Send each on ``state.model.periodic_can_id``. A subscription that has
+    fallen behind sends one message, not a burst, and keeps its period from now.
+    """
+    now = state.clock() if now is None else now
+    out = []
+    for pid, sub in sorted(state.periodic.items()):
+        if now >= sub[1]:
+            out.append(bytes([pid]) + state.dids.get(0xF200 | pid, b""))
+            sub[1] = sub[1] + sub[0] if now - sub[1] < sub[0] else now + sub[0]
+    return out
+
+
+def periodic_wait(state: EcuState, limit: float) -> float:
+    """Seconds until the next periodic message is due, at most `limit`."""
+    if not state.periodic:
+        return limit
+    nxt = min(sub[1] for sub in state.periodic.values()) - state.clock()
+    return max(0.001, min(limit, nxt))
+
+
+async def _send_periodic(bus, state: EcuState) -> None:
+    can_id = state.model.periodic_can_id if state.model is not None else None
+    if can_id is None:
+        return
+    for frame in periodic_due(state):
+        if len(frame) <= 8:         # a classic CAN frame; longer needs CAN FD
+            await bus.send(can_id, frame)
 
 
 # ---------------------------------------------------------------------------
@@ -959,7 +1071,8 @@ async def run_on_bus(bus, state_box: dict, stop: asyncio.Event,
     path every current free-tier user (and the SocketCAN `run()` path) hits.
     """
     while not stop.is_set():
-        result = await bus.recv(timeout=0.05)
+        await _send_periodic(bus, state_box["state"])
+        result = await bus.recv(timeout=periodic_wait(state_box["state"], 0.05))
         if result is None:
             continue
         _, frame = result
@@ -1086,7 +1199,8 @@ async def run(interface: str, rx_id: int, tx_id: int, verbose: bool,
         log.info("CAN bus open. Waiting for requests...")
         while True:
             try:
-                result = await bus.recv(timeout=5.0)
+                await _send_periodic(bus, state)
+                result = await bus.recv(timeout=periodic_wait(state, 5.0))
                 if result is None:
                     continue
 

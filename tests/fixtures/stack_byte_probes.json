@@ -1,6 +1,6 @@
 {
  "model": {
-  "source": "EDS dab893d harness build of examples/robot_joint_controller_ecu; config is robot_joint_controller_ecu_diagnostics_config.yaml",
+  "source": "EDS b354d01 harness build of examples/robot_joint_controller_ecu; config is robot_joint_controller_ecu_diagnostics_config.yaml",
   "probes": [
    {
     "name": "19 0A",
@@ -36,7 +36,7 @@
     "name": "19 06 A0 01 01 FF",
     "steps": [],
     "request": "1906A00101FF",
-    "stack": "5906A0010150"
+    "stack": "5906A00101500200"
    },
    {
     "name": "19 06 A0 01 01 01",
@@ -54,7 +54,7 @@
     "name": "19 16 02",
     "steps": [],
     "request": "191602",
-    "stack": "7F1931"
+    "stack": "591602A001015000"
    },
    {
     "name": "19 16 F0",
@@ -72,7 +72,7 @@
     "name": "19 1A 02",
     "steps": [],
     "request": "191A02",
-    "stack": "591AFF"
+    "stack": "591AFF02A0010150"
    },
    {
     "name": "19 1A 00",
@@ -264,7 +264,7 @@
    }
   ]
  },
- "source": "EDS dab893d harness build of examples/basic_ecu",
+ "source": "EDS b354d01 harness build of examples/basic_ecu",
  "class": "hex = the stack's exact answer; pos / none / NRC:xx where it carries a fresh seed",
  "probes": [
   {

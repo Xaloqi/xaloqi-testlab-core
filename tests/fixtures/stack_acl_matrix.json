@@ -1,5 +1,5 @@
 {
- "source": "EDS dab893d harness build of examples/basic_ecu, default access table",
+ "source": "EDS b354d01 harness build of examples/basic_ecu, default access table",
  "gate": "7F = serviceNotSupportedInActiveSession, 33 = securityAccessDenied, pass = neither",
  "cells": [
   {

@@ -108,12 +108,12 @@ def test_runner_applies_the_config_rules_by_default(monkeypatch, tmp_path, capsy
     assert f"virtual ECU: DIDs and routines from {_CONFIG}" in capsys.readouterr().out
 
 
-def test_sim_builtin_keeps_the_built_in_set(monkeypatch, tmp_path, capsys):
-    # the built-in simulator reads F187 in the default session (after unlock only) and
-    # writes any DID, so the same campaign fails: that is the lax behaviour #95 describes
-    assert _run_cli(monkeypatch, tmp_path, "--sim-builtin") != 0
-    out = capsys.readouterr().out
-    assert "virtual ECU: built-in DID set (--sim-builtin is deprecated and goes in TestLab 1.8.0)" in out
+def test_sim_builtin_is_removed(monkeypatch, tmp_path, capsys):
+    """--sim-builtin went in 1.8.0 (TestLab#178), as the 1.7.0 notice said."""
+    with pytest.raises(SystemExit) as e:
+        _run_cli(monkeypatch, tmp_path, "--sim-builtin")
+    assert e.value.code == 2
+    assert "unrecognized arguments: --sim-builtin" in capsys.readouterr().err
 
 
 def test_sim_description_builds_the_model_from_the_description(monkeypatch, tmp_path, capsys):
@@ -137,33 +137,42 @@ jobs:
     assert f"virtual ECU: DIDs and routines from {desc}" in capsys.readouterr().out
 
 
-def test_a_config_without_dids_keeps_the_built_in_set(monkeypatch, tmp_path, capsys):
+def test_a_uds_virtual_run_without_dids_fails_and_names_the_option(monkeypatch, tmp_path, capsys):
     from xaloqi import runner
     cfg = tmp_path / "no_dids.yaml"
     cfg.write_text("jobs:\n  j:\n    steps:\n      - {action: read_did, did: \"0xF190\"}\n")
     monkeypatch.setattr("sys.argv", ["testlab-run", "--config", str(cfg), "--job", "j", "--virtual"])
+    assert runner.main() == 1
+    err = capsys.readouterr().err
+    assert "`dids:`" in err and "--sim-description" in err and str(cfg) in err
+
+
+def test_a_sovd_virtual_job_needs_no_dids(monkeypatch, tmp_path, capsys):
+    """ecu.transport: sovd sends no UDS, so --virtual builds no UDS model (TestLab#178)."""
+    from xaloqi import runner
+    cfg = tmp_path / "sovd.yaml"
+    cfg.write_text("""
+ecu: {transport: sovd}
+sovd: {base_url: "http://127.0.0.1:1"}
+jobs:
+  j:
+    steps:
+      - {action: session, value: extended}      # skipped over SOVD
+""")
+    monkeypatch.setattr("sys.argv", ["testlab-run", "--config", str(cfg), "--job", "j", "--virtual"])
     assert runner.main() == 0
-    assert "virtual ECU: built-in DID set (the config has no `dids:` list)" in capsys.readouterr().out
+    assert "virtual ECU: none (ecu.transport is sovd" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("flags,message", [
-    (["--sim-builtin", "--sim-from-config"], "--sim-builtin cannot be combined"),
-    (["--sim-builtin", "--sim-description", "x.json"], "--sim-builtin cannot be combined"),
-])
-def test_conflicting_sim_flags_are_refused(monkeypatch, tmp_path, capsys, flags, message):
-    assert _run_cli(monkeypatch, tmp_path, *flags) == 1
-    assert message in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("flag", [["--sim-builtin"], ["--sim-description", "x.json"]])
-def test_sim_flags_need_virtual(monkeypatch, tmp_path, capsys, flag):
+@pytest.mark.parametrize("flags", [["--sim-description", "x.json"]])
+def test_sim_flags_need_virtual(monkeypatch, tmp_path, capsys, flags):
     from xaloqi import runner
     campaign = tmp_path / "c.yaml"
     campaign.write_text(_CAMPAIGN)
     monkeypatch.setattr("sys.argv", ["testlab-run", "--config", str(_CONFIG), "--campaign", str(campaign),
-                                     "--job", "rules", *flag])
+                                     "--job", "rules", *flags])
     assert runner.main() == 1
-    assert f"{flag[0]} needs --virtual" in capsys.readouterr().err
+    assert f"{flags[0]} needs --virtual" in capsys.readouterr().err
 
 
 def test_an_unreadable_description_is_one_error_line(monkeypatch, tmp_path, capsys):

@@ -33,15 +33,20 @@ def _unlock(state, level=1):
 
 def test_records_the_model_declares_are_served_without_data():
     state = sim.EcuState(sim.EcuModel.from_config(_ROBOT))
-    # A00101 has snapshot 0x01 and extended-data 0x01: supported, nothing stored
+    # A00101 has snapshot 0x01, extended-data 0x01 (occurrence counter, nothing
+    # stored) and 0x02 (aging counter: always stored, 0; EDS#827)
     assert _send(state, "19 04 A0 01 01 01").hex() == "5904a0010150"
     assert _send(state, "19 06 A0 01 01 01").hex() == "5906a0010150"
+    assert _send(state, "19 06 A0 01 01 02").hex() == "5906a00101500200"
+    assert _send(state, "19 06 A0 01 01 FF").hex() == "5906a00101500200"
     assert _send(state, "19 04 A0 01 01 02") == bytes.fromhex("7F1931")      # not its record
     assert _send(state, "19 16 01").hex() == "591601"                          # supported, none stored
-    assert _send(state, "19 16 02") == bytes.fromhex("7F1931")                # no DTC has it
+    assert _send(state, "19 16 02").hex() == "591602a001015000"               # aging counter 0
+    assert _send(state, "19 16 03") == bytes.fromhex("7F1931")                # no DTC has it
     assert _send(state, "19 16 F0") == bytes.fromhex("7F1931")                # above 0xEF
     assert _send(state, "19 1A 01").hex() == "591aff01a0010150"               # record + DTC + status
-    assert _send(state, "19 1A 02").hex() == "591aff"                         # mask only
+    assert _send(state, "19 1A 02").hex() == "591aff02a0010150"               # record + DTC + status
+    assert _send(state, "19 1A 03").hex() == "591aff"                         # mask only
     assert _send(state, "19 1A 00") == bytes.fromhex("7F1931")                # 0x01..0xFD only
     assert _send(state, "19 16") == bytes.fromhex("7F1913")
 

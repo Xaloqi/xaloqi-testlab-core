@@ -10,7 +10,8 @@ each probe. The simulator must give the same class.
 
 Each probe runs twice: with the model of the config the stack was built from
 (fixtures/basic_ecu_diagnostics_config.yaml, what testlab-run builds by default
-since 1.7.0), and with the built-in DID set (--sim-builtin, deprecated).
+since 1.7.0), and with the simulator's own built-in DID set (no model: `xaloqi-sim` without
+--config, `--demo`, workspace mode). `testlab-run --sim-builtin` is gone (1.8.0, #178); the set stays.
 
 Where the simulator deliberately differs, the probe is listed in _KNOWN (both
 runs) or _BUILTIN_ONLY with the decision behind it. A listed probe must still
@@ -33,12 +34,12 @@ _MODEL = sim.EcuModel.from_config(_FIX / "basic_ecu_diagnostics_config.yaml")
 # Every reason names the decision behind the difference.
 _MEMORY_MAP = ("the memory map is the target ECU's; decided: the simulator takes any 0x34 "
                "address (#95)")
-_DID_MODEL = "per-DID / per-routine rules need the ECU config; decided: --sim-builtin only (#95)"
+_DID_MODEL = "per-DID / per-routine rules need the ECU config; decided: the model-less simulator only (#95)"
 
 # probe name -> reason. Names are the fixture's.
 _KNOWN: dict[str, str] = {}
 # The built-in set is not the stack's config: it writes any DID and answers
-# every routine. Decided for --sim-builtin, which goes in 1.8.0 (#95).
+# every routine. Decided for the model-less simulator (#95).
 _BUILTIN_ONLY: dict[str, str] = {n: _DID_MODEL for n in (
     "2E 000000", "2E 010000", "2E 030000", "31 000000", "31 010000", "31 030000", "27 both levels, write")}
 _KNOWN["34 outside memory"] = _MEMORY_MAP

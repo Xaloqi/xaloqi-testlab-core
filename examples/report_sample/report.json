@@ -1,0 +1,190 @@
+{
+  "schema_version": 1,
+  "runner_version": "1.7.0",
+  "config_path": "tests/fixtures/basic_ecu_diagnostics_config.yaml",
+  "generated_at": "2026-01-01T00:00:00+00:00",
+  "runs": [
+    {
+      "schema_version": 1,
+      "job_name": "basic_ecu_regression",
+      "config_path": "tests/fixtures/basic_ecu_diagnostics_config.yaml",
+      "ecu_name": "BasicECU",
+      "ecu_version": "0.1.0",
+      "started_at": "2026-01-01T00:00:00+00:00",
+      "finished_at": "2026-01-01T00:00:00+00:00",
+      "duration_ms": 0,
+      "success": true,
+      "steps": [
+        {
+          "index": 1,
+          "action": "session",
+          "params": {
+            "value": "extended"
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": null,
+          "response_pdu": "5003001901F4",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 2,
+          "action": "security_access",
+          "params": {
+            "level": 1
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": null,
+          "response_pdu": "6702",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 3,
+          "action": "read_did",
+          "params": {
+            "did": "0xF190",
+            "expect_ok": true
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": "22F190",
+          "response_pdu": "62F190314847424834314A584D4E313039313836",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 4,
+          "action": "read_did",
+          "params": {
+            "did": "0xF18C",
+            "expect_ok": true
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": "22F18C",
+          "response_pdu": "62F18C00000000",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 5,
+          "action": "read_did",
+          "params": {
+            "did": "0x0C00",
+            "expect_ok": true
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": "220C00",
+          "response_pdu": "620C000000",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 6,
+          "action": "read_dtc",
+          "params": {
+            "dtc_count": 2
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": null,
+          "response_pdu": "5902FFC0010050C0020050",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 7,
+          "action": "clear_dtc",
+          "params": {
+            "group": "0xFFFFFF"
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": null,
+          "response_pdu": "54",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 8,
+          "action": "read_dtc",
+          "params": {
+            "dtc_count": 2
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": null,
+          "response_pdu": "5902FFC0010050C0020050",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 9,
+          "action": "read_did",
+          "params": {
+            "did": "0x1234",
+            "expect_ok": true
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": "221234",
+          "response_pdu": null,
+          "nrc": 49,
+          "nrc_name": "requestOutOfRange",
+          "error": null,
+          "ecu": null
+        },
+        {
+          "index": 10,
+          "action": "session",
+          "params": {
+            "value": "default"
+          },
+          "success": true,
+          "skipped": false,
+          "duration_ms": 0,
+          "request_pdu": null,
+          "response_pdu": "5001001901F4",
+          "nrc": null,
+          "nrc_name": null,
+          "error": null,
+          "ecu": null
+        }
+      ],
+      "variables": {
+        "vin": "314847424834314a584d4e313039313836"
+      },
+      "summary": "10/10 steps passed",
+      "workspace_path": null
+    }
+  ]
+}

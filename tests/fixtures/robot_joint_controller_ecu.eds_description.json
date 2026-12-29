@@ -1,10 +1,11 @@
 {
-  "description_version": "1.1.0",
+  "description_version": "1.4.0",
   "dids": [
     {
       "access": [
         "read"
       ],
+      "category": "currentData",
       "description": "Current joint position in millidegrees (0.001°). int32 big-endian. Range: ±2,147,483 mdeg = ±2147°. Mechanical limits enforced by the motor driver independently.",
       "encoding": {
         "byte_order": "big",
@@ -24,6 +25,7 @@
       "access": [
         "read"
       ],
+      "category": "currentData",
       "description": "Current joint velocity in 0.01 rpm units. int16 big-endian. Range: ±32767 → ±327.67 rpm.",
       "encoding": {
         "byte_order": "big",
@@ -43,6 +45,7 @@
       "access": [
         "read"
       ],
+      "category": "currentData",
       "description": "Current joint torque in 0.01 Nm units. int16 big-endian. Range: ±32767 → ±327.67 Nm.",
       "encoding": {
         "byte_order": "big",
@@ -62,6 +65,7 @@
       "access": [
         "read"
       ],
+      "category": "currentData",
       "description": "Motor winding temperature. uint8 offset-encoded: raw = T_°C + 40. Fault threshold: 85 °C (DTC 0xA00101 activates above this).",
       "encoding": {
         "byte_order": "big",
@@ -81,6 +85,7 @@
       "access": [
         "read"
       ],
+      "category": "currentData",
       "description": "Axis 0 health flags (uint8):\n  Bit 0: ENABLED       — axis is enabled and accepting commands\n  Bit 1: IN_POSITION   — position error < tolerance window\n  Bit 2: FAULT_ACTIVE  — any fault DTC is currently active\n  Bit 3: HOME_COMPLETE — homing sequence completed successfully\n  Bit 4: OVERTEMP      — motor temperature > 85 °C\n  Bit 5: OVERCURRENT   — current > rated peak (>1 s)",
       "encoding": {
         "bits": [
@@ -124,6 +129,7 @@
         "read",
         "write"
       ],
+      "category": "currentData",
       "description": "Zero-position calibration offset in millidegrees. int32 big-endian. Added to raw encoder count to derive absolute position. Stored in NVM. Apply new offset via routine 0xFF01 (ApplyCalibration).",
       "encoding": {
         "byte_order": "big",
@@ -145,6 +151,7 @@
         "read",
         "write"
       ],
+      "category": "currentData",
       "description": "Software positive travel limit in millidegrees (int32 big-endian). DTC 0xA00301 activates when position exceeds this limit.",
       "encoding": {
         "byte_order": "big",
@@ -166,6 +173,7 @@
         "read",
         "write"
       ],
+      "category": "currentData",
       "description": "Software negative travel limit in millidegrees (int32 big-endian). DTC 0xA00302 activates when position is below this limit.",
       "encoding": {
         "byte_order": "big",
@@ -186,6 +194,7 @@
       "access": [
         "read"
       ],
+      "category": "currentData",
       "description": "Holding-brake output of axis 0 (simulated): 0x00 engaged (the safe state and the autonomous value), 0x01 released. SID 0x2F can hold it released for a bench test (shortTermAdjustment 0x01); the stack hands control back (the output returns to engaged) when the session ends: 10 01, S3 timeout, ECUReset. Control needs the extended session and SecurityAccess level 1.",
       "encoding": {
         "byte_order": "big",
@@ -215,6 +224,7 @@
       "access": [
         "read"
       ],
+      "category": "currentData",
       "encoding": {
         "byte_order": "big",
         "length": 1,
@@ -245,6 +255,7 @@
       "access": [
         "read"
       ],
+      "category": "identData",
       "description": "Joint controller board serial number, 8 ASCII characters",
       "encoding": {
         "length": 8,
@@ -260,6 +271,7 @@
       "access": [
         "read"
       ],
+      "category": "identData",
       "description": "Robot serial number, 17 ASCII characters (ISO VIN field, repurposed)",
       "encoding": {
         "length": 17,
@@ -275,6 +287,7 @@
       "access": [
         "read"
       ],
+      "category": "currentData",
       "description": "Axis 0 position for periodic push: int32 big-endian, millidegrees, identical to 0xA000. Subscribe with 2A <mode> 00 in an extended session.",
       "encoding": {
         "byte_order": "big",
@@ -294,6 +307,7 @@
       "access": [
         "read"
       ],
+      "category": "identData",
       "encoding": {
         "length": 4,
         "type": "bytes"
@@ -308,6 +322,7 @@
   ],
   "dtcs": [
     {
+      "aging_threshold": 3,
       "code": "0xA00101",
       "description": "Axis 0 motor over-temperature (> 85 °C)",
       "extended_data": [
@@ -315,6 +330,11 @@
           "content": "occurrence_counter",
           "length": 1,
           "record_number": "0x01"
+        },
+        {
+          "content": "aging_counter",
+          "length": 1,
+          "record_number": "0x02"
         }
       ],
       "severity": "check_immediately",
@@ -329,6 +349,17 @@
           "name": "joint",
           "record_number": "0x01",
           "update": "latest"
+        }
+      ],
+      "stored_data": [
+        {
+          "data_length": 5,
+          "dids": [
+            "0xA003",
+            "0xA000"
+          ],
+          "record_number": "0x01",
+          "update": "first"
         }
       ]
     },
@@ -372,7 +403,7 @@
   },
   "generator": {
     "name": "Xaloqi EDS codegen",
-    "version": "1.35.0"
+    "version": "1.38.0"
   },
   "routines": [
     {
@@ -403,6 +434,16 @@
       "min_session": "extended",
       "name": "ClearFaultHistory",
       "security_level": 1,
+      "support": [
+        "start"
+      ]
+    },
+    {
+      "description": "Start the next DTC operation cycle (EDS#827): the cycle that ends is settled (pendingDTC, the aging counter of 0xA00101) and a new one opens. NRC 0x22 while ControlDTCSetting is off (0x85 0x02).",
+      "id": "0xFF10",
+      "min_session": "extended",
+      "name": "StartOperationCycle",
+      "security_level": 0,
       "support": [
         "start"
       ]
@@ -592,6 +633,17 @@
         "extended"
       ],
       "sid": "0x85"
+    },
+    {
+      "kconfig": "CONFIG_EDS_ROE",
+      "name": "ResponseOnEvent",
+      "security_level": 0,
+      "sessions": [
+        "default",
+        "programming",
+        "extended"
+      ],
+      "sid": "0x86"
     }
   ],
   "sessions": [

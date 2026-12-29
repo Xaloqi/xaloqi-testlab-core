@@ -16,9 +16,12 @@ notes: >
   RoutineControl 0xF0F0, which answers responsePending; the 0x78 check needs it and
   no other check touches it. Without it, set `pending` aside (the check is then
   not configured).
-  basic_ecu listens on 0x7DF as its normal request ID and on 0x7E0 for physical
-  requests; it configures no separate functional request ID
-  (GEN_CAN_FUNCTIONAL_RX_ID = 0), so functional-addressing checks are not configured.
+  EDS up to v1.35.0: basic_ecu listens on 0x7DF as its normal request ID and on 0x7E0
+  for physical requests; it configures no separate functional request ID
+  (GEN_CAN_FUNCTIONAL_RX_ID = 0). From v1.36.0 (EDS#789) 0x7E0 is the physical ID in
+  the YAML and 0x7DF the functional ID, and from the release after EDS#793 a
+  functional request is handled as functional. This profile was run on the older
+  build, so functional-addressing checks are not configured here.
   ECUReset ends the native_sim process. Security-access attempt counters persist
   in the sample's NVM file: start each run from a fresh working directory.
 

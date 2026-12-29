@@ -5,7 +5,7 @@ read_dtc_snapshot   0x19 0x03 (no dtc) / 0x04 (dtc, record)
 read_dtc_extdata    0x19 0x06 (dtc, record) / 0x16 (record) / 0x1A (record, supported)
 io_control          0x2F (did, param, data)
 
-0x05 is not an action: EDS does not serve it (EDS#733 decision, EDS#734).
+0x05 (read_dtc_stored_data) is in tests/test_dtc_stored_data.py.
 
 The stub answers with the bytes EDS's bms_ecu example sent on native_sim
 (scripts/e2e_dtc_records.py, 2026-12-11) after routine 0xBBF0 set DTC
@@ -224,5 +224,5 @@ def test_schema_validation_of_the_new_actions():
     assert any("'did' is required" in e for e in errs({"action": "io_control"}))
     assert any("unknown key" in e for e in
                errs({"action": "read_dtc_snapshot", "dtc": "0xD10100", "records": 2}))
-    # 0x05 (stored data) is not an action: EDS does not serve it (EDS#734).
-    assert any("unknown action" in e for e in errs({"action": "read_dtc_stored_data"}))
+    # 0x05 (stored data) is an action since 1.8.0 (TestLab#174): tests/test_dtc_stored_data.py
+    assert errs({"action": "read_dtc_stored_data", "record": "0x01"}) == []

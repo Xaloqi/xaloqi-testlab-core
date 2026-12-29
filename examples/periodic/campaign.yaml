@@ -1,0 +1,139 @@
+jobs:
+  periodic:
+    description: >
+      Subscribe to a periodic DID (SID 0x2A) at the slow, medium and fast
+      rate and check what the ECU actually pushes: how many messages, how far
+      apart, and what the payload holds. Then prove the ECU refuses the
+      subscription it should refuse.
+
+    timeout_ms: 15000
+    on_failure: abort
+
+    steps:
+      # 0x2A needs the extended session (a default-session request is
+      # refused first, see the last step).
+      - action: session
+        value: extended
+
+      # Slow: one message per second. A 1500 ms window holds the first
+      #    message (sent at once) and the one a second later: exactly 2.
+      #    The 0x5E8 messages are on their own CAN ID, not the 0x7E8 response ID.
+      - action: read_periodic
+        rate: slow
+        dids: ["0xF200"]
+        window_ms: 1500
+        periodic_can_id: "0x5E8"
+        min_count: 2
+        max_count: 2
+        interval_ms: 1000
+        tolerance_pct: 30
+        payload_length: 4
+        payload_signed: true
+        payload_min: -90000     # the simulated joint sweeps +-90 deg,
+        payload_max: 90000      # in millidegrees (int32, big endian)
+        save_as: slow_position
+
+      # The saved bytes are the payloads, 4 per message: 2 messages = 8.
+      - action: assert
+        variable: slow_position
+        length: 8
+        not_nrc: true
+
+      # Medium: one message per 100 ms. The median gap is what is checked,
+      #    so one late message does not fail the step.
+      - action: read_periodic
+        rate: medium
+        dids: ["0xF200"]
+        window_ms: 600
+        min_count: 4              # nominally 6-7; a loaded host drops some
+        max_count: 8
+        interval_ms: 100
+        tolerance_pct: 40
+        payload_length: 4
+        payload_signed: true
+        payload_min: -90000
+        payload_max: 90000
+
+      # Fast: one message per 10 ms.
+      - action: read_periodic
+        rate: fast
+        dids: ["0xF200"]
+        window_ms: 400
+        min_count: 15             # nominally 40; wide, a loaded CI runner stalls
+        max_count: 45
+        interval_ms: 10
+        tolerance_pct: 100        # median within 5-20 ms
+        payload_length: 4
+        payload_signed: true
+        payload_min: -90000
+        payload_max: 90000
+
+      # A different periodic CAN ID sees nothing: the messages are on
+      #    can.periodic_tx_can_id (0x5E8), so a tester listening elsewhere
+      #    counts zero. (max_count: 0 passes, min_count would fail.)
+      - action: read_periodic
+        rate: fast
+        dids: ["0xF200"]
+        window_ms: 200
+        periodic_can_id: "0x5E9"
+        max_count: 0
+
+      # An unknown periodic DID -> 0x31 requestOutOfRange.
+      - action: read_periodic
+        rate: fast
+        dids: ["0x55"]
+        expect_nrc: "0x31"
+
+      # Back to the default session: the subscriptions end with it, and
+      #    0x2A is refused there -> 0x7F serviceNotSupportedInActiveSession.
+      - action: session
+        value: default
+
+      - action: read_periodic
+        rate: fast
+        dids: ["0xF200"]
+        expect_nrc: "0x7F"
+
+  # DTC stored data (SID 0x19 0x05, EDS#734) on the same robot ECU. Its
+  # diagnostics_config.yaml has one stored-data record, 0x01 of DTC 0xA00101
+  # (motor temperature 0xA003 and position 0xA000 at the first failure). With
+  # no failure raised nothing is stored, which is a result, not an error:
+  # `59 05 01` carries the number alone. After a failure the record holds the
+  # two DIDs (see the README).
+  stored_data:
+    description: >
+      Read the DTC stored-data record (SID 0x19 0x05): the record the ECU
+      declares answers with nothing stored, all records likewise, and a record
+      number it does not have is refused with 0x31.
+
+    timeout_ms: 10000
+    on_failure: abort
+
+    steps:
+      - action: session
+        value: extended
+
+      # Record 0x01 exists, nothing is stored: 59 05 01, zero entries.
+      - action: read_dtc_stored_data
+        record: "0x01"
+        record_count: 0
+        save_as: record_01
+
+      - action: assert
+        variable: record_01
+        length: 0
+
+      # 0xFF = every record.
+      - action: read_dtc_stored_data
+        record: "0xFF"
+        record_count: 0
+
+      # Not in the layout -> 0x31 requestOutOfRange; so is 0x00, the
+      # legislated record number EDS has none of.
+      - action: read_dtc_stored_data
+        record: "0x02"
+        expect_nrc: "0x31"
+
+      - action: read_dtc_stored_data
+        record: "0x00"
+        expect_nrc: "0x31"

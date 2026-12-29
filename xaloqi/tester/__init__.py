@@ -17,6 +17,7 @@ when pro is installed, and raises with an informative message when it is not
 from __future__ import annotations
 
 import asyncio
+import collections
 import enum
 import os
 import time
@@ -45,12 +46,15 @@ __all__ = [
     "UdsWorkspace", "SyncUdsWorkspace",
     # Enumerations
     "Session", "ResetType", "RoutineControl", "DtcStatusMask", "CommControlType",
+    "PeriodicRate",
     # Response types
     "UdsResponse", "ResponsePending", "DidResponse", "MemoryResponse", "DtcRecord", "DtcResponse",
     "FaultDetectionCounterRecord", "FaultDetectionCounterResponse",
     "DtcSnapshotIdentification", "DtcSnapshotIdResponse", "DtcDataRecord", "DtcDataResponse",
+    "DtcStoredDataEntry", "DtcStoredDataResponse",
     "DtcExtDataByRecordEntry", "DtcExtDataByRecordResponse", "IoControlResponse",
     "SecuritySeedResponse", "AuthChallengeResponse", "RoutineResponse",
+    "PeriodicFrame", "PeriodicResponse",
     # Exceptions
     "UdsError", "NrcError", "TimeoutError", "TransportError", "ConfigError", "LicenseError",
     "SovdError", "FlowControlOverflowError", "ResponsePendingTimeoutError",
@@ -109,6 +113,14 @@ class ResetType(enum.IntEnum):
     HARD    = 0x01
     KEY_OFF = 0x02
     SOFT    = 0x03
+
+
+class PeriodicRate(enum.IntEnum):
+    """0x2A transmissionMode (ISO 14229-1 Annex C.4). The ECU sets the interval
+    of each rate; the EDS defaults are 1000 / 100 / 10 ms."""
+    SLOW   = 0x01
+    MEDIUM = 0x02
+    FAST   = 0x03
 
 
 class RoutineControl(enum.IntEnum):
@@ -308,6 +320,45 @@ class DtcExtDataByRecordResponse(UdsResponse):
     complete: bool = True
 
 
+@dataclass(frozen=True)
+class PeriodicFrame:
+    """One 0x2A periodic message: [periodicDataIdentifier, data...] on its own CAN ID."""
+    t: float        # seconds after the positive response to the 0x2A request
+    pid: int        # periodicDataIdentifier, the low byte of 0xF2xx
+    data: bytes
+
+
+@dataclass
+class PeriodicResponse(UdsResponse):
+    """A started, collected and stopped 0x2A subscription (see read_periodic).
+
+    ``raw`` is the positive response to the start request. ``frames`` are the
+    periodic messages received in the window, in arrival order.
+    """
+    frames: List[PeriodicFrame]
+    window_s: float
+    rate: int
+    pids: Tuple[int, ...]
+    periodic_can_id: int
+
+    @property
+    def count(self) -> int:
+        return len(self.frames)
+
+    def frames_for(self, pid: int) -> List[PeriodicFrame]:
+        return [f for f in self.frames if f.pid == pid]
+
+    def intervals_ms(self, pid: Optional[int] = None) -> List[float]:
+        """Gaps between consecutive messages, per pDID (all of them if None
+        and only one was subscribed)."""
+        if pid is None:
+            if len(self.pids) != 1:
+                raise ValueError("several periodic DIDs: give pid")
+            pid = self.pids[0]
+        fs = self.frames_for(pid)
+        return [(b.t - a.t) * 1000.0 for a, b in zip(fs, fs[1:])]
+
+
 @dataclass
 class IoControlResponse(UdsResponse):
     """0x2F InputOutputControlByIdentifier positive response."""
@@ -427,6 +478,89 @@ def _parse_dtc_records(resp: bytes, tester: "UdsTester", snapshot: bool,
                            payload=payload, records=records, complete=complete)
 
 
+@dataclass
+class DtcStoredDataEntry:
+    """One entry of 0x19 0x05: a stored-data record of one DTC.
+
+    ``dids`` maps each DID to its data; ``data`` is the bytes after
+    numberOfIdentifiers (the {DID, data} pairs).
+    """
+    record_number: int
+    code: int
+    status_mask: int
+    data: bytes
+    dids: Dict[int, bytes] = field(default_factory=dict)
+
+
+@dataclass
+class DtcStoredDataResponse(UdsResponse):
+    """0x19 0x05 reportDTCStoredDataByRecordNumber [Xaloqi/EDS#734].
+
+    ``record_number`` is the number the ECU echoed or asked for (0xFF: all).
+    ``payload`` is everything after ``59 05`` (empty: no record stored, the
+    ECU answered the number alone). ``entries`` is the payload split per
+    (record, DTC); it stops at the first DID whose length is not known and
+    ``complete`` is then False (the payload is kept).
+    """
+    record_number: int = 0
+    payload: bytes = b""
+    entries: List[DtcStoredDataEntry] = field(default_factory=list)
+    complete: bool = True
+
+
+def _parse_dtc_stored_data(resp: bytes, tester: "UdsTester", requested: int,
+                           lengths: Dict[int, int]) -> DtcStoredDataResponse:
+    """Split a 0x19 0x05 response into entries (see DtcStoredDataResponse)."""
+    body = bytes(resp[2:])
+    entries: List[DtcStoredDataEntry] = []
+    complete = True
+    if len(body) == 1:                          # §11.3.1.5: nothing stored, the number alone
+        if body[0] != requested:
+            raise TransportError(
+                f"ReadDTCStoredData response: asked for record 0x{requested:02X}, "
+                f"ECU answered 0x{body[0]:02X}")
+        body = b""
+    i = 0
+    while i < len(body):
+        if i + 6 > len(body):
+            complete = False
+            break
+        n_ids = body[i + 5]
+        j = i + 6
+        dids: Dict[int, bytes] = {}
+        known = True
+        for _ in range(n_ids):
+            if j + 2 > len(body):
+                known = False
+                break
+            did = int.from_bytes(body[j:j + 2], "big")
+            n = lengths.get(did)
+            if n is None or j + 2 + n > len(body):
+                known = False
+                break
+            dids[did] = body[j + 2:j + 2 + n]
+            j += 2 + n
+        if not known:
+            complete = False
+            break
+        entries.append(DtcStoredDataEntry(
+            record_number=body[i], code=int.from_bytes(body[i + 1:i + 4], "big"),
+            status_mask=body[i + 4], data=body[i + 6:j], dids=dids))
+        i = j
+    return DtcStoredDataResponse(
+        raw=resp, latency_ms=tester._last_latency_ms, pending=tester._last_pending,
+        record_number=requested, payload=body, entries=entries, complete=complete)
+
+
+# Services whose positive response echoes the request's sub-function byte
+# (suppressPosRspMsgIndicationBit, bit 7, masked).
+_SUBFUNCTION_SIDS = frozenset({
+    0x10, 0x11, 0x19, 0x27, 0x28, 0x29, 0x2C, 0x31, 0x3E,
+    0x83, 0x85, 0x86, 0x87,
+})
+_UNSOLICITED_MAX = 1024
+
+
 class UdsTester:
     """
     Async UDS tester. Use as an async context manager.
@@ -494,6 +628,11 @@ class UdsTester:
         self._request_lock = asyncio.Lock()
         self._last_latency_ms: float = 0.0
         self._last_pending: ResponsePending = ResponsePending()
+        # PDUs on rx_id that were not the answer to the request in flight
+        # (late answers, events). Bounded so an ECU that streams events cannot
+        # grow it without limit; the oldest entry goes first.
+        self._unsolicited: "collections.deque[bytes]" = collections.deque(
+            maxlen=_UNSOLICITED_MAX)
 
         # DID config for multi-DID parsing (populated by from_config)
         self._did_defs: Dict[int, "DidDef"] = {}  # type: ignore[name-defined]
@@ -624,7 +763,7 @@ class UdsTester:
             self._log("TX", self._tx_id, pdu)
             await self._bus.send(self._tx_id, pdu)
             return await self._await_final_response(
-                sid, effective_timeout, t_start, self._recv_message_pdu)
+                pdu, effective_timeout, t_start, self._recv_message_pdu)
 
         # TX. encode() validates the payload first, so an empty PDU still
         # raises TransportError here rather than an IndexError on pdu[0].
@@ -664,11 +803,11 @@ class UdsTester:
                     sent_in_block = 0
 
         return await self._await_final_response(
-            sid, effective_timeout, t_start, self._recv_isotp_pdu)
+            pdu, effective_timeout, t_start, self._recv_isotp_pdu)
 
     async def _await_final_response(
         self,
-        sid: int,
+        pdu: bytes,
         timeout: float,
         t_start: float,
         recv_pdu: Callable[[int, float, float], Awaitable[bytes]],
@@ -682,7 +821,15 @@ class UdsTester:
         different SID is not an answer to this request; it is skipped and
         the current deadline still applies. Records the phase in
         ``self._last_pending``.
+
+        A PDU is the answer only if it is ``7F <sid> <nrc>``, or a positive
+        response ``sid + 0x40`` that also echoes the request's sub-function
+        where the service has one. Anything else (a late answer to an earlier
+        request, an event on the same ID) goes to the unsolicited queue and
+        is read with :meth:`wait_unsolicited` (TestLab#175).
         """
+        sid = pdu[0]
+        sub = (pdu[1] & 0x7F) if (sid in _SUBFUNCTION_SIDS and len(pdu) > 1) else None
         pending_count = 0
         gaps_ms: List[float] = []
         t_prev = t_start
@@ -719,11 +866,43 @@ class UdsTester:
                 deadline = min(now + frame_timeout, cap_deadline)
                 continue
 
+            if not self._is_answer(response, sid, sub):
+                self._unsolicited.append(bytes(response))
+                continue
+
             if pending_count:
                 gaps_ms.append((now - t_prev) * 1000.0)
             self._last_pending = ResponsePending(pending_count, tuple(gaps_ms))
             self._last_latency_ms = (now - t_start) * 1000.0
             return self._check_nrc(response, sid)
+
+    @staticmethod
+    def _is_answer(response: bytes, sid: int, sub: Optional[int]) -> bool:
+        """True if ``response`` can be the final answer to a request with this SID."""
+        if response[0] == 0x7F:
+            return len(response) > 1 and response[1] == sid
+        if response[0] != sid + 0x40:
+            return False
+        return sub is None or (len(response) > 1 and response[1] == sub)
+
+    async def wait_unsolicited(self, timeout: float = 1.0) -> bytes:
+        """
+        Return the next PDU on rx_id that was not the answer to a request.
+
+        Late answers and events that arrived during a request are returned
+        first, in arrival order; otherwise the bus is read until ``timeout``
+        seconds have passed. Raises :class:`TimeoutError` if nothing arrives.
+        """
+        async with self._request_lock:
+            if self._unsolicited:
+                return self._unsolicited.popleft()
+            if self._bus is None:
+                raise TransportError("UdsTester not open — use 'async with UdsTester(...) as ecu'")
+            deadline = time.monotonic() + timeout
+            recv = (self._recv_message_pdu
+                    if getattr(self._bus, "is_message_transport", False)
+                    else self._recv_isotp_pdu)
+            return bytes(await recv(0x00, deadline, timeout))
 
     async def _recv_isotp_pdu(self, sid: int, deadline: float, timeout: float) -> bytes:
         """Reassemble one ISO-TP response PDU, or raise TimeoutError at deadline."""
@@ -1232,6 +1411,24 @@ class UdsTester:
         return _parse_dtc_records(resp, self, snapshot=True, lengths=did_lengths or {},
                                   single=record_number != 0xFF)
 
+    async def read_dtc_stored_data(
+        self, record_number: int = 0xFF,
+        did_lengths: Optional[Dict[int, int]] = None,
+    ) -> DtcStoredDataResponse:
+        """0x19 0x05 reportDTCStoredDataByRecordNumber [Xaloqi/EDS#734].
+
+        Request ``19 05 <recNo>`` (0x01..0xFE, or 0xFF for every record).
+        Response ``59 05 {recNo DTC(3) status nIds {DID(2) data}*}*``; a
+        supported number with nothing stored answers ``59 05 <recNo>`` alone,
+        which is a result (``entries == []``), not an error. The DIDs' data
+        lengths are not on the wire: pass ``did_lengths`` (DID -> bytes) to
+        split the entries; without them only ``payload`` is set. An unknown
+        number is NRC 0x31, an ECU without stored-data records NRC 0x12.
+        """
+        pdu = bytes([0x19, 0x05, record_number])
+        resp = await self._read_dtc_info(pdu, "ReadDTCStoredData")
+        return _parse_dtc_stored_data(resp, self, record_number, did_lengths or {})
+
     async def read_dtc_extdata(
         self, code: int, record_number: int = 0xFF,
         record_lengths: Optional[Dict[int, int]] = None,
@@ -1344,6 +1541,74 @@ class UdsTester:
         pdu = bytes([0x28, int(control_type), comm_type])
         resp = await self._request(pdu)
         return UdsResponse(raw=resp, latency_ms=self._last_latency_ms, pending=self._last_pending)
+
+    async def read_periodic(
+        self,
+        rate: Union[PeriodicRate, int],
+        dids: List[int],
+        window: float,
+        periodic_can_id: int,
+    ) -> PeriodicResponse:
+        """0x2A ReadDataByPeriodicIdentifier: start, collect for ``window``, stop.
+
+        Sends ``2A <rate> <pDID...>``, then collects the periodic messages on
+        ``periodic_can_id`` for ``window`` seconds (UUDT ``[pDID, data...]``, no
+        ISO-TP, no 0x6A; ISO 14229-3 Table 3), then ``2A 04 <pDID...>``
+        (stopSending). The three run under one hold of the bus lock: a message
+        that arrives between the positive response and a later collect call
+        would be dropped by the request path, so they are not separate calls.
+        The subscription is stopped even if the collection fails.
+
+        ``dids`` are periodic DIDs, 0xF200-0xF2FF or just the low byte.
+        Raises NrcError if the ECU refuses the start (a refused start has
+        nothing to stop). Not available on message transports (DoIP).
+        """
+        if getattr(self._bus, "is_message_transport", False):
+            raise TransportError("0x2A periodic messages need a CAN transport")
+        if window <= 0:
+            raise ValueError(f"window must be > 0, got {window}")
+        mode = int(PeriodicRate(rate))
+        pids = []
+        for d in dids:
+            if 0xF200 <= d <= 0xF2FF:
+                d &= 0xFF
+            if not 0 <= d <= 0xFF:
+                raise ValueError(f"not a periodic DID (0xF200-0xF2FF or 0x00-0xFF): 0x{d:X}")
+            pids.append(d)
+        if not pids:
+            raise ValueError("read_periodic needs at least one periodic DID")
+        stop_pdu = bytes([0x2A, 0x04]) + bytes(pids)
+
+        async with self._request_lock:
+            resp = await self._request_locked(bytes([0x2A, mode]) + bytes(pids))
+            if resp[0] != 0x6A:
+                raise TransportError(f"ReadDataByPeriodicIdentifier response: expected 0x6A, got 0x{resp[0]:02X}")
+            latency, pending = self._last_latency_ms, self._last_pending
+            frames: List[PeriodicFrame] = []
+            t0 = time.monotonic()
+            try:
+                while True:
+                    left = window - (time.monotonic() - t0)
+                    if left <= 0:
+                        break
+                    result = await self._bus.recv(timeout=max(0.001, left))
+                    if result is None:
+                        continue
+                    can_id, data = result
+                    if can_id != periodic_can_id or not data:
+                        continue
+                    self._log("RX", can_id, data)
+                    frames.append(PeriodicFrame(time.monotonic() - t0, data[0], bytes(data[1:])))
+            except BaseException:
+                try:
+                    await self._request_locked(stop_pdu)
+                except UdsError:
+                    pass
+                raise
+            await self._request_locked(stop_pdu)
+        return PeriodicResponse(
+            raw=resp, latency_ms=latency, pending=pending, frames=frames,
+            window_s=window, rate=mode, pids=tuple(pids), periodic_can_id=periodic_can_id)
 
     async def tester_present(self, suppress_response: bool = False) -> UdsResponse:
         """0x3E TesterPresent."""
@@ -1598,6 +1863,10 @@ class SyncUdsTester:
     def read_dtc_snapshot_ids(self) -> DtcSnapshotIdResponse:
         return self._run(self._async_tester.read_dtc_snapshot_ids())
 
+    def read_dtc_stored_data(self, record_number: int = 0xFF,
+                             did_lengths: Optional[Dict[int, int]] = None) -> DtcStoredDataResponse:
+        return self._run(self._async_tester.read_dtc_stored_data(record_number, did_lengths))
+
     def read_dtc_snapshot(self, code: int, record_number: int = 0xFF,
                           did_lengths: Optional[Dict[int, int]] = None) -> DtcDataResponse:
         return self._run(self._async_tester.read_dtc_snapshot(code, record_number, did_lengths))
@@ -1623,6 +1892,10 @@ class SyncUdsTester:
         option_record: bytes = b"",
     ) -> RoutineResponse:
         return self._run(self._async_tester.routine_control(routine_id, control_type, option_record))
+
+    def read_periodic(self, rate: Union[PeriodicRate, int], dids: List[int],
+                      window: float, periodic_can_id: int) -> PeriodicResponse:
+        return self._run(self._async_tester.read_periodic(rate, dids, window, periodic_can_id))
 
     def tester_present(self, suppress_response: bool = False) -> UdsResponse:
         return self._run(self._async_tester.tester_present(suppress_response))

@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xaloqi TestLab Report</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 14px; background: #f4f5f7; color: #1a1d23; line-height: 1.5;
+}
+.page { max-width: 1100px; margin: 0 auto; padding: 24px 20px 48px; }
+.report-header {
+  background: #1a1d23; color: #e8eaed; border-radius: 8px;
+  padding: 20px 24px; margin-bottom: 24px;
+  display: flex; justify-content: space-between; align-items: flex-start;
+}
+.report-header h1 { font-size: 18px; font-weight: 600; color: #fff; }
+.report-header .meta { font-size: 12px; color: #8b95a1; margin-top: 4px; }
+.badge {
+  display: inline-block; padding: 3px 10px; border-radius: 4px;
+  font-size: 12px; font-weight: 700; letter-spacing: 0.5px;
+}
+.badge-pass { background: #1a7f4e; color: #d4f8e8; }
+.badge-fail { background: #8b1a1a; color: #ffd4d4; }
+.run-card {
+  background: #fff; border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 20px; overflow: hidden;
+}
+.run-card-header {
+  padding: 14px 20px; background: #f8f9fa; border-bottom: 1px solid #e9ecef;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.run-card-header h2 { font-size: 15px; font-weight: 600; }
+.run-meta { font-size: 12px; color: #6c757d; margin-top: 2px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th {
+  text-align: left; padding: 8px 12px; background: #f1f3f5;
+  font-weight: 600; border-bottom: 2px solid #dee2e6; color: #495057;
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px;
+}
+td { padding: 7px 12px; border-bottom: 1px solid #f1f3f5; vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+tr.step-fail { background: #fff8f8; }
+.status-pass { color: #1a7f4e; font-weight: 700; }
+.status-fail { color: #c0392b; font-weight: 700; }
+.nrc-badge {
+  display: inline-block; background: #fff3cd; border: 1px solid #ffc107;
+  color: #856404; border-radius: 3px; padding: 1px 6px;
+  font-size: 11px; font-family: monospace;
+}
+.pdu {
+  font-family: 'Consolas', 'Courier New', monospace; font-size: 11px;
+  color: #495057; background: #f8f9fa; padding: 1px 4px; border-radius: 2px;
+}
+.error-text { color: #c0392b; font-size: 12px; margin-top: 2px; }
+.section-title {
+  font-size: 14px; font-weight: 700; color: #495057; text-transform: uppercase;
+  letter-spacing: 0.5px; margin: 28px 0 12px; padding-bottom: 6px;
+  border-bottom: 2px solid #dee2e6;
+}
+.trend-wrap { overflow-x: auto; }
+.summary-bar {
+  display: flex; gap: 20px; background: #fff; border-radius: 8px;
+  padding: 14px 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+.stat { text-align: center; }
+.stat-num { font-size: 26px; font-weight: 700; }
+.stat-label { font-size: 11px; color: #6c757d; text-transform: uppercase; letter-spacing: 0.4px; }
+.stat-pass .stat-num { color: #1a7f4e; }
+.stat-fail .stat-num { color: #c0392b; }
+.stat-neutral .stat-num { color: #1a1d23; }
+.reproducer {
+  background: #1a1d23; color: #d4d8df; border-radius: 6px;
+  padding: 14px 18px; font-family: 'Consolas', 'Courier New', monospace;
+  font-size: 12px; overflow-x: auto; white-space: pre; margin-top: 24px;
+}
+.reproducer-label { font-size: 11px; color: #6c757d; text-transform: uppercase;
+  letter-spacing: 0.4px; margin-bottom: 6px; }
+footer { margin-top: 32px; text-align: center; font-size: 11px; color: #adb5bd; }
+
+/* ── Workspace / multi-ECU layout ── */
+.ws-header {
+  background: #1a1d23; color: #e8eaed; border-radius: 8px;
+  padding: 14px 20px; margin-bottom: 16px; font-size: 13px;
+}
+.ws-header h2 { font-size: 15px; font-weight: 600; color: #fff; margin-bottom: 6px; }
+.ecu-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px; margin-bottom: 24px;
+}
+.ecu-card {
+  background: #fff; border-radius: 8px; padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  border-top: 4px solid #dee2e6;
+}
+.ecu-card.ecu-pass { border-top-color: #1a7f4e; }
+.ecu-card.ecu-fail { border-top-color: #c0392b; }
+.ecu-card-name { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+.ecu-card-stats { font-size: 12px; color: #6c757d; }
+.ecu-section-title {
+  font-size: 13px; font-weight: 700; color: #495057; text-transform: uppercase;
+  letter-spacing: 0.4px; margin: 20px 0 8px; padding: 6px 12px;
+  background: #f1f3f5; border-radius: 4px; border-left: 4px solid #dee2e6;
+}
+.ecu-section-title.ecu-pass { border-left-color: #1a7f4e; }
+.ecu-section-title.ecu-fail { border-left-color: #c0392b; }
+.ecu-col-badge {
+  display: inline-block; padding: 1px 7px; border-radius: 10px;
+  font-size: 11px; font-weight: 700; margin-left: 8px; vertical-align: middle;
+}
+
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="report-header">
+    <div>
+      <h1>Xaloqi TestLab — Campaign Report</h1>
+      <div class="meta">Generated: 2026-01-01 00:00 UTC &nbsp;·&nbsp; testlab.py v1.7.0</div>
+    </div>
+    <div><span class="badge badge-pass">ALL PASS</span></div>
+  </div>
+
+  <div class="summary-bar">
+    <div class="stat stat-neutral"><div class="stat-num">1</div><div class="stat-label">Runs</div></div>
+    <div class="stat stat-pass"><div class="stat-num">1</div><div class="stat-label">Passed</div></div>
+    <div class="stat stat-fail"><div class="stat-num">0</div><div class="stat-label">Failed</div></div>
+    <div class="stat stat-neutral"><div class="stat-num">10</div><div class="stat-label">Total Steps</div></div>
+    <div class="stat stat-pass"><div class="stat-num">10</div><div class="stat-label">Steps Passed</div></div>
+    <div class="stat stat-fail"><div class="stat-num">0</div><div class="stat-label">Steps Failed</div></div>
+  </div>
+
+  
+  
+<div class="run-card">
+  <div class="run-card-header">
+    <div>
+      <h2>basic_ecu_regression</h2>
+      <div class="run-meta">
+        ECU: <strong>BasicECU v0.1.0</strong>
+        &nbsp;·&nbsp; 10/10 steps passed
+        &nbsp;·&nbsp; 0&thinsp;ms
+        &nbsp;·&nbsp; 2026-01-01T00:00:00+00:00
+      </div>
+    </div>
+    <div style="white-space:nowrap;"><span class="badge badge-pass">PASS</span></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:40px;">#</th>
+        <th>Step</th>
+        <th style="width:160px;">Status / NRC</th>
+        <th style="width:130px;">Request PDU</th>
+        <th style="width:130px;">Response PDU</th>
+        <th style="width:80px;">Duration</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="step-pass"><td>1</td><td>session(extended)</td><td><span class="status-pass">PASS</span></td><td>—</td><td><span class="pdu">50030019&#8203;01F4</span></td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>2</td><td>security_access(level=1)</td><td><span class="status-pass">PASS</span></td><td>—</td><td><span class="pdu">6702</span></td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>3</td><td>read_did(0xF190)</td><td><span class="status-pass">PASS</span></td><td><span class="pdu">22F190</span></td><td><span class="pdu">62F19031&#8203;48474248&#8203;34314A58&#8203;4D4E3130&#8203;39313836</span></td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>4</td><td>read_did(0xF18C)</td><td><span class="status-pass">PASS</span></td><td><span class="pdu">22F18C</span></td><td><span class="pdu">62F18C00&#8203;000000</span></td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>5</td><td>read_did(0x0C00)</td><td><span class="status-pass">PASS</span></td><td><span class="pdu">220C00</span></td><td><span class="pdu">620C0000&#8203;00</span></td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>6</td><td>read_dtc</td><td><span class="status-pass">PASS</span></td><td>—</td><td><span class="pdu">5902FFC0&#8203;010050C0&#8203;020050</span></td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>7</td><td>clear_dtc</td><td><span class="status-pass">PASS</span></td><td>—</td><td><span class="pdu">54</span></td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>8</td><td>read_dtc</td><td><span class="status-pass">PASS</span></td><td>—</td><td><span class="pdu">5902FFC0&#8203;010050C0&#8203;020050</span></td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>9</td><td>read_did(0x1234)</td><td><span class="status-pass">PASS</span><br><span class="nrc-badge">0x31 requestOutOfRange</span></td><td><span class="pdu">221234</span></td><td>—</td><td>0&thinsp;ms</td></tr>
+<tr class="step-pass"><td>10</td><td>session(default)</td><td><span class="status-pass">PASS</span></td><td>—</td><td><span class="pdu">50010019&#8203;01F4</span></td><td>0&thinsp;ms</td></tr>
+    </tbody>
+  </table>
+</div>
+
+  <div class="reproducer-label">Reproduce this run</div>
+  <div class="reproducer">python3 tools/runner.py \
+    --config   tests/fixtures/basic_ecu_diagnostics_config.yaml \
+    --campaign campaigns/basic_validation.yaml \
+    --job      basic_ecu_regression \
+    --interface vcan0 \
+    --json     reports/BasicECU_$(date +%Y%m%d_%H%M%S).json</div>
+
+  <footer>Xaloqi TestLab &nbsp;·&nbsp; xaloqi.com &nbsp;·&nbsp; Report is self-contained — no network required.</footer>
+</div>
+</body>
+</html>

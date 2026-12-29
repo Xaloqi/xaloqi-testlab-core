@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Xaloqi
+#
+# The campaign behind the sample report in this directory: a short
+# regression of the EDS basic_ecu example against the built-in virtual ECU,
+# built from that example's own diagnostics_config.yaml.
+jobs:
+  basic_ecu_regression:
+    description: >
+      basic_ecu on the virtual ECU: identification DIDs, a security-gated
+      write, a DTC read and clear, and the refusals the configuration
+      demands.
+    timeout_ms: 30000
+    on_failure: continue
+    steps:
+      - action: session
+        value: extended
+      - action: security_access
+        level: 1
+      - action: read_did
+        did: "0xF190"
+        save_as: vin
+      - action: read_did
+        did: "0xF18C"
+      - action: read_did
+        did: "0x0C00"
+      - action: read_dtc
+      - action: clear_dtc
+        group: "0xFFFFFF"
+      - action: read_dtc
+      - action: read_did
+        did: "0x1234"
+        expect_nrc: "0x31"
+      - action: session
+        value: default

@@ -84,6 +84,8 @@ def test_runner_prints_the_warning_and_still_runs(monkeypatch, tmp_path, capsys)
     from xaloqi import runner
     cfg = tmp_path / "c.yaml"
     cfg.write_text("""
+dids:
+  - {id: "0xF190", data_length: 17, access: [read]}
 jobs:
   j:
     on_failure: continue

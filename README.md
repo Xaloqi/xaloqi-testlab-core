@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Xaloqi/xaloqi-testlab-core/actions/workflows/ci.yml/badge.svg)](https://github.com/Xaloqi/xaloqi-testlab-core/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Xaloqi/xaloqi-testlab-core/blob/main/LICENSE)
-[![PyPI](https://img.shields.io/pypi/v/xaloqi-tester.svg?cacheSeconds=3600&v=1.7.0)](https://pypi.org/project/xaloqi-tester/)
+[![PyPI](https://img.shields.io/pypi/v/xaloqi-tester.svg?cacheSeconds=3600&v=1.8.0)](https://pypi.org/project/xaloqi-tester/)
 
 **Free, open-source Python UDS (ISO 14229) client, ECU simulator, and
 campaign runner.** No hardware. No CAN interface. No commercial diagnostic
@@ -122,9 +122,10 @@ Differences you should know about:
   (`0xF2xx`) and `io_control` DIDs answer `0x2A` / `0x2F`.
   `--sim-description eds_description.json` (EDS codegen `--description`) builds
   the same from the description, with the ECU's own service table: a service
-  it does not list is `0x11`. `--sim-builtin` keeps the four built-in DIDs, which
-  write any DID and answer every routine (deprecated; removed in 1.8.0). A
-  config without `dids:` also gets the built-in set.
+  it does not list is `0x11`. A UDS `--virtual` run needs one of the two: a
+  config without `dids:` stops with an error naming `dids:` and `--sim-description`
+  (`--sim-builtin` and the fallback were removed in 1.8.0). A config with
+  `ecu.transport: sovd` builds no UDS model.
 - **The SecurityAccess seed is fixed** (`47 AB 09 BB`), so a campaign that replays
   a recorded key stays deterministic. An EDS ECU sends a fresh seed each time (and
   an all-zero seed when the level is already unlocked, which the simulator also
@@ -276,8 +277,10 @@ allocated to the CI runner.
 | [GitHub Actions](https://github.com/Xaloqi/xaloqi-testlab-core/tree/main/examples/github_actions) | Run UDS regression tests on every PR | None |
 | [Negative responses](https://github.com/Xaloqi/xaloqi-testlab-core/tree/main/examples/negative_responses) | Assert the ECU *rejects* what it should, with the right NRC | None |
 | [DTCs](https://github.com/Xaloqi/xaloqi-testlab-core/tree/main/examples/dtcs) | Read, clear and re-read Diagnostic Trouble Codes (`0x19` / `0x14`) | None |
+| [Periodic data](https://github.com/Xaloqi/xaloqi-testlab-core/tree/main/examples/periodic) | Check what a `0x2A` subscription pushes: count, interval and payload at the three rates | None (SocketCAN, Pro, for the real firmware) |
 | [Firmware download](https://github.com/Xaloqi/xaloqi-testlab-core/tree/main/examples/firmware_download) | Exercise the `0x34` → `0x36` → `0x37` programming flow | None |
 | [DoIP](https://github.com/Xaloqi/xaloqi-testlab-core/tree/main/examples/doip) | Move the same UDS testing model to Automotive Ethernet | DoIP endpoint (Pro) for real-network testing |
+| [Sample report](https://github.com/Xaloqi/xaloqi-testlab-core/tree/main/examples/report_sample) | See the HTML and JSON report of a virtual campaign on `basic_ecu`, before you install anything | None |
 
 **Start here:** `pipx run --spec xaloqi-tester xaloqi-sim --demo`
 

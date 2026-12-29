@@ -113,7 +113,7 @@ except ImportError as _e:
 # Version
 # ---------------------------------------------------------------------------
 
-RUNNER_VERSION      = "1.7.0"
+RUNNER_VERSION      = "1.8.0"
 JSON_SCHEMA_VERSION = 1
 
 
@@ -208,18 +208,21 @@ ROUTINE_SUB_FN_MAP = {
     "results":        RoutineControl.REQUEST_RESULT,
 }
 
-# The 25 built-in (free) actions. SOME/IP and SOVD actions are registered by
+# The 26 built-in (free) actions. SOME/IP and SOVD actions are registered by
 # xaloqi-tester-pro through the xaloqi_tester.runner_actions entry-point group.
 VALID_ACTIONS = frozenset({
     "session", "security_access", "read_did", "write_did",
     "read_memory_by_address", "write_memory_by_address",
     "read_dtc", "clear_dtc", "read_dtc_fault_counter", "read_dtc_permanent",
-    "read_dtc_snapshot", "read_dtc_extdata", "io_control",
+    "read_dtc_snapshot", "read_dtc_stored_data", "read_dtc_extdata", "io_control",
     "routine", "request_download", "request_upload",
     "transfer_data", "request_transfer_exit", "ecu_reset",
     "tester_present", "delay", "assert", "foreach_did",
-    "authenticate", "deauthenticate",
+    "authenticate", "deauthenticate", "read_periodic",
 })
+
+# 0x2A transmissionMode names for the `read_periodic` action; a byte 1-3 works too.
+PERIODIC_RATES = {"slow": 1, "medium": 2, "fast": 3}
 
 # 0x2F inputOutputControlParameter names for the `io_control` action
 # (ISO 14229-1:2026 clause 12.2). A byte value is accepted as well.
@@ -364,6 +367,7 @@ ACTION_STEP_KEYS: Dict[str, frozenset] = {
     "read_dtc_fault_counter":  frozenset({"save_as"}),
     "read_dtc_permanent":      frozenset({"save_as", "dtc_count"}),
     "read_dtc_snapshot":       frozenset({"dtc", "record", "save_as", "record_count"}),
+    "read_dtc_stored_data":    frozenset({"record", "save_as", "record_count"}),
     "read_dtc_extdata":        frozenset({"dtc", "record", "supported", "save_as", "record_count"}),
     "io_control":              frozenset({"did", "param", "data", "save_as"}),
     "routine":                 frozenset({"id", "sub_fn", "save_as"}),
@@ -378,6 +382,10 @@ ACTION_STEP_KEYS: Dict[str, frozenset] = {
     "foreach_did":             frozenset({"min_session", "expect_ok", "save_results"}),
     "authenticate":            frozenset({"cert", "key", "role", "client_challenge", "mode"}),
     "deauthenticate":          frozenset(),
+    "read_periodic":           frozenset({
+        "rate", "dids", "window_ms", "periodic_can_id", "save_as",
+        "min_count", "max_count", "interval_ms", "tolerance_pct",
+        "payload_length", "payload_min", "payload_max", "payload_signed"}),
 }
 
 
@@ -497,6 +505,16 @@ def validate_job_schema(
                         errors.append(
                             f"{job_name}.steps[{i}] (io_control): 'param' must be one of "
                             f"{sorted(IO_CONTROL_PARAMS)} or a byte, got {p!r}")
+            elif action == "read_periodic":
+                errors.extend(_read_periodic_schema_errors(f"{job_name}.steps[{i}]", step))
+            elif action == "read_dtc_stored_data":
+                if "record" in step:
+                    try:
+                        _parse_byte(step["record"])
+                    except (TypeError, ValueError):
+                        errors.append(
+                            f"{job_name}.steps[{i}] (read_dtc_stored_data): 'record' must be "
+                            f"a byte (0x01-0xFE, or 0xFF for all), got {step['record']!r}")
             elif action == "read_dtc_extdata":
                 if "dtc" not in step and "record" not in step:
                     errors.append(
@@ -667,6 +685,69 @@ def _parse_byte(value: Any) -> int:
 
 def _did_int(did_str: str) -> int:
     return int(did_str, 16)
+
+
+def _periodic_rate(value: Any) -> int:
+    """0x2A transmissionMode from a campaign value: slow / medium / fast or 1-3."""
+    if isinstance(value, str) and value.lower() in PERIODIC_RATES:
+        return PERIODIC_RATES[value.lower()]
+    if isinstance(value, int) and not isinstance(value, bool) and value in (1, 2, 3):
+        return value
+    raise ValueError(f"'rate' must be slow, medium, fast or 1-3, got {value!r}")
+
+
+def _periodic_dids(value: Any) -> List[int]:
+    """Periodic DIDs from a campaign list: 0xF2xx, or the low byte alone."""
+    if not isinstance(value, list) or not value:
+        raise ValueError("'dids' must be a non-empty list of periodic DIDs (e.g. [0xF200])")
+    out = []
+    for d in value:
+        try:
+            n = d if isinstance(d, int) and not isinstance(d, bool) else int(str(d), 0)
+        except ValueError:
+            raise ValueError(f"'dids': {d!r} is not a number") from None
+        if not (0xF200 <= n <= 0xF2FF or 0 <= n <= 0xFF):
+            raise ValueError(f"'dids': {d!r} is not a periodic DID (0xF200-0xF2FF or 0x00-0xFF)")
+        out.append(n & 0xFF)
+    return out
+
+
+def _is_num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _read_periodic_schema_errors(where: str, step: dict) -> List[str]:
+    errors = []
+    try:
+        _periodic_rate(step.get("rate"))
+    except ValueError as e:
+        errors.append(f"{where} (read_periodic): {e}")
+    try:
+        _periodic_dids(step.get("dids"))
+    except ValueError as e:
+        errors.append(f"{where} (read_periodic): {e}")
+    w = step.get("window_ms", 1000)
+    if not _is_num(w) or w <= 0:
+        errors.append(f"{where} (read_periodic): 'window_ms' must be a number > 0")
+    for key in ("min_count", "max_count", "payload_length"):
+        if key in step and (not isinstance(step[key], int) or isinstance(step[key], bool) or step[key] < 0):
+            errors.append(f"{where} (read_periodic): '{key}' must be an integer >= 0")
+    for key in ("interval_ms", "tolerance_pct"):
+        if key in step and (not _is_num(step[key]) or step[key] <= 0):
+            errors.append(f"{where} (read_periodic): '{key}' must be a number > 0")
+    for key in ("payload_min", "payload_max"):
+        if key in step and (not isinstance(step[key], int) or isinstance(step[key], bool)):
+            errors.append(f"{where} (read_periodic): '{key}' must be an integer")
+    if "tolerance_pct" in step and "interval_ms" not in step:
+        errors.append(f"{where} (read_periodic): 'tolerance_pct' needs 'interval_ms'")
+    if "periodic_can_id" in step:
+        try:
+            int(str(step["periodic_can_id"]), 0)
+        except ValueError:
+            errors.append(f"{where} (read_periodic): 'periodic_can_id' must be a CAN ID (e.g. 0x5E8)")
+    if "save_as" in step and (not isinstance(step["save_as"], str) or not step["save_as"]):
+        errors.append(f"{where} (read_periodic): 'save_as' must be a variable name")
+    return errors
 
 
 def _parse_nrc(raw) -> int:
@@ -859,6 +940,7 @@ class CampaignExecutor:
             "read_dtc_fault_counter": self._step_read_dtc_fault_counter,
             "read_dtc_permanent":    self._step_read_dtc_permanent,
             "read_dtc_snapshot":     self._step_read_dtc_snapshot,
+            "read_dtc_stored_data":  self._step_read_dtc_stored_data,
             "read_dtc_extdata":      self._step_read_dtc_extdata,
             "io_control":            self._step_io_control,
             "routine":               self._step_routine,
@@ -873,6 +955,7 @@ class CampaignExecutor:
             "foreach_did":           self._step_foreach_did,
             "authenticate":          self._step_authenticate,
             "deauthenticate":        self._step_deauthenticate,
+            "read_periodic":         self._step_read_periodic,
         }
 
         handler = dispatch.get(action)
@@ -1349,6 +1432,41 @@ class CampaignExecutor:
             return StepResult(index=index, action="read_dtc_snapshot", params={},
                               success=False, nrc=e.nrc, nrc_name=e.name, error=str(e))
 
+    async def _step_read_dtc_stored_data(self, step: dict, index: int) -> StepResult:
+        """0x19 0x05 with `record` (0x01-0xFE, default 0xFF = all records).
+
+        `save_as` keeps the bytes after `59 05` (empty when nothing is stored,
+        so `assert length: 0` checks that). `record_count` asserts the number
+        of (record, DTC) entries; an empty record is 0, not an error. The DID
+        lengths come from the merged config's `dids`. An unknown number is
+        NRC 0x31, a build without stored-data records NRC 0x12: both are
+        reachable with `expect_nrc`."""
+        save_as = step.get("save_as")
+        expect = step.get("record_count")
+        tester = self._resolve_tester(step)
+        try:
+            rec = _parse_byte(step.get("record", 0xFF))
+            resp = await tester.read_dtc_stored_data(rec, self._config_did_lengths())
+            if save_as:
+                self.variables[save_as] = resp.payload
+            params = {
+                "record": f"0x{rec:02X}",
+                "records": [{"record": f"0x{e.record_number:02X}", "dtc": f"0x{e.code:06X}",
+                             "status": f"0x{e.status_mask:02X}",
+                             "dids": {f"0x{d:04X}": v.hex() for d, v in e.dids.items()}}
+                            for e in resp.entries],
+            }
+            res = self._record_count_result(
+                "read_dtc_stored_data", params, len(resp.entries) if resp.complete else None,
+                expect, resp.raw, save_as,
+                None if resp.complete else "DID lengths unknown: records not split "
+                                           "(merge the ECU's diagnostics_config.yaml)")
+            res.index = index
+            return res
+        except NrcError as e:
+            return StepResult(index=index, action="read_dtc_stored_data", params={},
+                              success=False, nrc=e.nrc, nrc_name=e.name, error=str(e))
+
     async def _step_read_dtc_extdata(self, step: dict, index: int) -> StepResult:
         """0x19 0x06 with `dtc` (`record`, default 0xFF); 0x1A with
         `supported: true` and `record`; otherwise 0x16 with `record`.
@@ -1571,6 +1689,87 @@ class CampaignExecutor:
                 params={"reset_type": reset_str, "wait_ms": wait_ms},
                 success=False, nrc=e.nrc, nrc_name=e.name, error=str(e),
             )
+
+    async def _step_read_periodic(self, step: dict, index: int) -> StepResult:
+        """0x2A: start, collect on the periodic CAN ID for a window, stop, assert.
+
+        Assertions (all optional), per periodic DID: min_count / max_count of
+        messages in the window; interval_ms with tolerance_pct (default 30):
+        the median gap between messages; payload_length of every message's
+        data (after the pDID); payload_min / payload_max on its value as a
+        big-endian integer (payload_signed: true for two's complement).
+        save_as keeps the data of every message, pDID stripped, in arrival
+        order, for the assert step (length, contains).
+        """
+        rate = _periodic_rate(step.get("rate"))
+        pids = _periodic_dids(step.get("dids"))
+        window_ms = step.get("window_ms", 1000)
+        can_id_raw = step.get("periodic_can_id")
+        if can_id_raw is None:
+            can_id_raw = (self.config.get("can") or {}).get("periodic_tx_can_id")
+        if can_id_raw is None:
+            return StepResult(
+                index=index, action="read_periodic", params={}, success=False,
+                error="No periodic CAN ID: set 'periodic_can_id' on the step or "
+                      "can.periodic_tx_can_id in the config (the ECU has no default)")
+        can_id = int(str(can_id_raw), 0)
+        save_as = step.get("save_as")
+        params = {"rate": rate, "dids": [f"0xF2{p:02X}" for p in pids],
+                  "window_ms": window_ms, "periodic_can_id": f"0x{can_id:X}"}
+        req = _hex(bytes([0x2A, rate]) + bytes(pids))
+
+        try:
+            resp = await self._resolve_tester(step).read_periodic(
+                rate, pids, window_ms / 1000.0, can_id)
+        except NrcError as e:
+            return StepResult(
+                index=index, action="read_periodic", params=params, success=False,
+                request_pdu=req, nrc=e.nrc, nrc_name=e.name, error=str(e))
+
+        errors = []
+        counts = {}
+        medians = {}
+        signed = bool(step.get("payload_signed", False))
+        for pid in pids:
+            fs = resp.frames_for(pid)
+            counts[pid] = len(fs)
+            tag = f"0xF2{pid:02X}"
+            if "min_count" in step and len(fs) < step["min_count"]:
+                errors.append(f"{tag}: {len(fs)} message(s) in {window_ms:g} ms, expected at least {step['min_count']}")
+            if "max_count" in step and len(fs) > step["max_count"]:
+                errors.append(f"{tag}: {len(fs)} message(s) in {window_ms:g} ms, expected at most {step['max_count']}")
+            if "interval_ms" in step:
+                gaps = sorted(resp.intervals_ms(pid))
+                if not gaps:
+                    errors.append(f"{tag}: {len(fs)} message(s), too few to measure an interval")
+                else:
+                    mid = len(gaps) // 2
+                    med = gaps[mid] if len(gaps) % 2 else (gaps[mid - 1] + gaps[mid]) / 2
+                    medians[tag] = round(med, 2)
+                    want, tol = step["interval_ms"], step.get("tolerance_pct", 30)
+                    if abs(med - want) > want * tol / 100.0:
+                        errors.append(f"{tag}: median interval {med:.1f} ms, expected {want:g} ms +/-{tol:g}%")
+            for f in fs:
+                if "payload_length" in step and len(f.data) != step["payload_length"]:
+                    errors.append(f"{tag}: payload {len(f.data)} byte(s), expected {step['payload_length']}")
+                    break
+            for f in fs:
+                v = int.from_bytes(f.data, "big", signed=signed)
+                if "payload_min" in step and v < step["payload_min"]:
+                    errors.append(f"{tag}: payload {v} below payload_min {step['payload_min']}")
+                    break
+                if "payload_max" in step and v > step["payload_max"]:
+                    errors.append(f"{tag}: payload {v} above payload_max {step['payload_max']}")
+                    break
+        params["count"] = resp.count
+        if medians:
+            params["median_interval_ms"] = medians
+        if save_as:
+            self.variables[save_as] = b"".join(f.data for f in resp.frames)
+        return StepResult(
+            index=index, action="read_periodic", params=params,
+            success=not errors, request_pdu=req, response_pdu=_hex(resp.raw),
+            saved_var=save_as, error="; ".join(errors) if errors else None)
 
     async def _step_tester_present(self, step: dict, index: int) -> StepResult:
         suppress = step.get("suppress", False)
@@ -1873,22 +2072,28 @@ def _virtual_ecu_model(args, config: dict):
     """The simulated ECU's model for a --virtual run, and the notice to print.
 
     Since 1.7.0 (TestLab#95): --sim-description wins; otherwise a --config with
-    a `dids:` list is the model; otherwise, or with --sim-builtin (deprecated,
-    removed in 1.8.0), the built-in DID set. Returns (model or None, notice).
-    Raises ValueError with a message for the user on a bad model source.
+    a `dids:` list is the model, and an SOVD ECU has none. Since 1.8.0 (TestLab#178) there is no
+    built-in DID set to fall back on: a config without `dids:` is an error.
+    Returns (model, notice). Raises ValueError with a message for the user on
+    a bad model source.
     """
     from xaloqi.sim import EcuModel
 
     if args.sim_description:
         return (EcuModel.from_description(args.sim_description),
                 f"virtual ECU: DIDs and routines from {args.sim_description}")
-    if args.sim_builtin:
-        return None, ("virtual ECU: built-in DID set (--sim-builtin is deprecated "
-                      "and goes in TestLab 1.8.0)")
+    if (config.get("ecu", {}).get("transport") == "sovd"
+            or (config.get("sovd") or {}).get("base_url")):
+        # No UDS goes to this ECU: the jobs are SOVD requests (TestLab#178).
+        return None, "virtual ECU: none (ecu.transport is sovd; the jobs send no UDS)"
     if config.get("dids"):
         return (EcuModel.from_config(config, source=str(args.config)),
                 f"virtual ECU: DIDs and routines from {args.config}")
-    return None, "virtual ECU: built-in DID set (the config has no `dids:` list)"
+    raise ValueError(
+        "--virtual builds the simulated ECU from the config's `dids:` list, and "
+        f"{args.config} has none. Add a `dids:` list (an EDS diagnostics_config.yaml "
+        "or a testlab_config.yaml has one), or pass --sim-description eds_description.json. "
+        "The built-in DID set (--sim-builtin) was removed in TestLab 1.8.0.")
 
 
 # ---------------------------------------------------------------------------
@@ -1934,10 +2139,6 @@ def main() -> int:
                              "eds_description.json (EDS codegen --description): DIDs "
                              "including the stack's own, routines, DTC records and the "
                              "ECU's service table. Takes priority over --config's `dids:`.")
-    parser.add_argument("--sim-builtin", action="store_true",
-                        help="With --virtual: the simulator's built-in DID set instead of "
-                             "the config's (the behaviour before 1.7.0). Deprecated: "
-                             "removed in TestLab 1.8.0.")
     parser.add_argument("--timeout",  type=float, default=0.15,
                         help="UDS response timeout in seconds (default: 0.15)")
     parser.add_argument("--verbose",  action="store_true",
@@ -2001,15 +2202,10 @@ def main() -> int:
     jobs = config.get("jobs", {})
 
     for flag, used in (("--sim-from-config", args.sim_from_config),
-                       ("--sim-description", args.sim_description),
-                       ("--sim-builtin", args.sim_builtin)):
+                       ("--sim-description", args.sim_description)):
         if used and not args.virtual:
             print(f"ERROR: {flag} needs --virtual", file=sys.stderr)
             return 1
-    if args.sim_builtin and (args.sim_from_config or args.sim_description):
-        print("ERROR: --sim-builtin cannot be combined with --sim-from-config or "
-              "--sim-description", file=sys.stderr)
-        return 1
     if args.sim_from_config and not config.get("dids"):
         print("ERROR: --sim-from-config needs a --config with a `dids:` list "
               "(an EDS diagnostics_config.yaml); this one has none.", file=sys.stderr)

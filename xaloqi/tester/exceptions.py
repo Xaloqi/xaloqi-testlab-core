@@ -93,13 +93,67 @@ class FlowControlOverflowError(TransportError):
     """ECU rejected the multi-frame transfer with Flow Control OVERFLOW (FS=2)."""
 
 
+def sovd_error_fields(detail: object) -> dict:
+    """The fields of a SOVD ``GenericError`` (ISO 17978-3 clause 5.8.3, Table 16) in ``detail``.
+
+    ``detail`` is a reply body: the error object itself, a body whose ``"error"`` is the
+    error object (the OpenSOVD CDA's reply to a failed execution), or a body whose
+    ``"error"`` / ``"errors"`` is a list of ``{"path": ..., "error": {...}}`` entries (the
+    first entry that has an ``error_code`` is used). Returns ``error_code``, ``vendor_code``,
+    ``message``, ``service`` and ``nrc``: each ``None`` when the body does not carry it.
+    For a UDS error response (``error_code`` ``error-response``) ``service`` and ``nrc`` are
+    the two numeric ``parameters`` entries of Table 18's note.
+    """
+    obj: object = detail
+    if isinstance(obj, dict) and "error_code" not in obj:
+        for key in ("error", "errors"):
+            inner = obj.get(key)
+            if isinstance(inner, dict) and "error_code" in inner:
+                obj = inner
+                break
+            if isinstance(inner, list):
+                for item in inner:
+                    entry = item.get("error") if isinstance(item, dict) else None
+                    if isinstance(entry, dict) and "error_code" in entry:
+                        obj = entry
+                        break
+                    if isinstance(item, dict) and "error_code" in item:
+                        obj = item
+                        break
+                if isinstance(obj, dict) and "error_code" in obj:
+                    break
+    fields: dict = {"error_code": None, "vendor_code": None, "message": None,
+                    "service": None, "nrc": None}
+    if isinstance(obj, dict) and "error_code" in obj:
+        fields["error_code"] = obj.get("error_code")
+        fields["vendor_code"] = obj.get("vendor_code")
+        fields["message"] = obj.get("message")
+        params = obj.get("parameters")
+        if isinstance(params, dict):
+            fields["service"] = params.get("service")
+            fields["nrc"] = params.get("nrc")
+    return fields
+
+
 class SovdError(UdsError):
-    """OpenSOVD REST API returned an error status code."""
+    """OpenSOVD REST API returned an error status code.
+
+    ``error_code``, ``vendor_code``, ``message``, ``service`` and ``nrc`` are the fields of
+    the reply's ``GenericError`` (ISO 17978-3 clause 5.8.3), ``None`` when the body has none.
+    ``nrc`` and ``service`` are set for an ``error-response`` (the ECU answered with a
+    negative response).
+    """
 
     def __init__(self, status_code: int, path: str, detail: object = None) -> None:
         self.status_code = status_code
         self.path = path
         self.detail = detail
+        fields = sovd_error_fields(detail)
+        self.error_code = fields["error_code"]
+        self.vendor_code = fields["vendor_code"]
+        self.message = fields["message"]
+        self.service = fields["service"]
+        self.nrc = fields["nrc"]
         super().__init__(
             f"SOVD {status_code} on {path}"
             + (f": {detail}" if detail else "")

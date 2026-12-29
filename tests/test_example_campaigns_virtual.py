@@ -31,6 +31,11 @@ _CAMPAIGNS = sorted([*(_CORE / "campaigns").glob("*.yaml"),
 # campaign that authenticates runs against an EDS build instead (EDS CI), and
 # against a stub ECU in tests/test_authenticate.py.
 _NEEDS_REAL_ECU = {"authenticate", "deauthenticate"}
+# An example that is written for another configuration than the bundled one
+# names it here (relative to core/): report_sample runs on the EDS basic_ecu
+# configuration, as its README and generate.py do.
+_OWN_CONFIG = {"report_sample": "tests/fixtures/basic_ecu_diagnostics_config.yaml",
+               "periodic": "examples/periodic/robot_joint_controller_ecu_diagnostics_config.yaml"}
 
 
 def _sim_can_run(campaign: Path) -> bool:
@@ -49,11 +54,12 @@ def test_shipped_campaign_passes_virtual(campaign, job, monkeypatch):
     from xaloqi.sim import EcuModel
 
     monkeypatch.chdir(_CORE)  # example paths (examples/.../firmware.bin) are relative to core/
-    config = yaml.safe_load(_CONFIG.read_text())
+    cfg_path = _CORE / _OWN_CONFIG[campaign.parent.name] if campaign.parent.name in _OWN_CONFIG else _CONFIG
+    config = yaml.safe_load(cfg_path.read_text())
     config.update({k: v for k, v in yaml.safe_load(campaign.read_text()).items() if k != "jobs"})
     config["jobs"] = {job: yaml.safe_load(campaign.read_text())["jobs"][job]}
     results = asyncio.run(run_campaign(
-        config=config, config_path=str(_CONFIG), jobs_to_run=[job],
+        config=config, config_path=str(cfg_path), jobs_to_run=[job],
         interface="virtual", rx_id=0x7DF, tx_id=0x7E8, timeout=2.0, verbose=False, virtual=True,
         sim_model=EcuModel.from_config(config) if config.get("dids") else None))
     failed = [(s.index, s.action, s.error) for r in results for s in r.steps if not s.success]
