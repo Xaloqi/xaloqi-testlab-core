@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Xaloqi/xaloqi-testlab-core/actions/workflows/ci.yml/badge.svg)](https://github.com/Xaloqi/xaloqi-testlab-core/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Xaloqi/xaloqi-testlab-core/blob/main/LICENSE)
-[![PyPI](https://img.shields.io/pypi/v/xaloqi-tester.svg?cacheSeconds=3600&v=1.8.0)](https://pypi.org/project/xaloqi-tester/)
+[![PyPI](https://img.shields.io/pypi/v/xaloqi-tester.svg?cacheSeconds=3600&v=1.9.0)](https://pypi.org/project/xaloqi-tester/)
 
 **Free, open-source Python UDS (ISO 14229) client, ECU simulator, and
 campaign runner.** No hardware. No CAN interface. No commercial diagnostic
@@ -266,6 +266,29 @@ jobs:
 
 Repeatable diagnostic tests on every push and pull request, no ECU hardware
 allocated to the CI runner.
+
+### JUnit XML for the CI's test view
+
+`--junit FILE` writes the run as JUnit XML, which CI systems show as test
+results: one `testsuite` per job (`<campaign>.<job>`), one `testcase` per step
+(`NN <step>`, with the step's time). A failed step carries a `<failure>` with
+its message and the request/response bytes; a step not executed, or never
+reached after an `on_failure: abort` stop, is `<skipped>`. The file follows the
+Ant JUnit schema (`tests/fixtures/junit/JUnit.xsd`).
+
+```yaml
+      - run: |
+          testlab-run --config "$EX/testlab_config.yaml" \
+            --campaign "$EX/campaigns/standalone_validation.yaml" \
+            --all --virtual --junit reports/junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uds-junit
+          path: reports/junit.xml
+```
+
+Any JUnit reader can take it from there, for example a test-report action.
 
 ---
 

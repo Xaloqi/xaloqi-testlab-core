@@ -113,7 +113,7 @@ except ImportError as _e:
 # Version
 # ---------------------------------------------------------------------------
 
-RUNNER_VERSION      = "1.8.0"
+RUNNER_VERSION      = "1.9.0"
 JSON_SCHEMA_VERSION = 1
 
 
@@ -1871,7 +1871,8 @@ class CampaignExecutor:
 
     # ── Helpers ──────────────────────────────────────────────────────────────
 
-    def _step_label(self, step: dict) -> str:
+    @staticmethod
+    def _step_label(step: dict) -> str:
         action = step.get("action", "?")
         if action == "session":
             return f"session({step.get('value', '?')})"
@@ -2100,6 +2101,14 @@ def _virtual_ecu_model(args, config: dict):
 # RTOS comparison (P3-C)
 # ---------------------------------------------------------------------------
 
+def _write_junit(args, all_results, jobs: dict) -> None:
+    from xaloqi.junit import write_junit
+    source = args.campaign or args.config or args.workspace or "campaign"
+    write_junit(args.junit, all_results, jobs, Path(source).stem,
+                CampaignExecutor._step_label)
+    print(f"  JUnit results: {args.junit}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=f"Xaloqi TestLab Campaign Runner v{RUNNER_VERSION}"
@@ -2148,6 +2157,9 @@ def main() -> int:
                              "interfaces), so a delay step can let the S3 timer expire")
     parser.add_argument("--json",     default=None, metavar="OUTPUT",
                         help="Write JSON results to this file")
+    parser.add_argument("--junit",    default=None, metavar="OUTPUT",
+                        help="Write JUnit XML results to this file: one testsuite per job, "
+                             "one testcase per step")
     parser.add_argument("--rtos",     default=None, metavar="A,B",
                         help="RTOS comparison mode: comma-separated names, e.g. zephyr,freertos. "
                              "Runs the same job(s) on two targets and diffs the results.")
@@ -2375,6 +2387,9 @@ def main() -> int:
                 json.dump(output, fh, indent=2)
             print(f"  JSON results: {args.json}")
 
+        if args.junit:
+            _write_junit(args, all_results, jobs)
+
         if len(all_results) > 1:
             passed = sum(1 for r in all_results if r.success)
             print(col(BOLD, f"\nSummary: {passed}/{len(all_results)} jobs passed\n"))
@@ -2384,6 +2399,9 @@ def main() -> int:
     # -- run ------------------------------------------------------------------
 
     if args.rtos:
+        if args.junit:
+            print("ERROR: --junit is not supported with --rtos", file=sys.stderr)
+            return 1
         # ── RTOS comparison mode (xaloqi-tester-pro) ─────────────────────────
         rtos_mode = _plugins.get_runner_hook("rtos")
         if rtos_mode is None:
@@ -2449,6 +2467,9 @@ def main() -> int:
         with open(out_path, "w", encoding="utf-8") as fh:
             json.dump(output, fh, indent=2)
         print(f"  JSON results: {args.json}")
+
+    if args.junit:
+        _write_junit(args, all_results, jobs)
 
     if len(all_results) > 1:
         passed = sum(1 for r in all_results if r.success)
