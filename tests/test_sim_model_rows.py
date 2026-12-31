@@ -41,11 +41,11 @@ def test_records_the_model_declares_are_served_without_data():
     assert _send(state, "19 06 A0 01 01 FF").hex() == "5906a00101500200"
     assert _send(state, "19 04 A0 01 01 02") == bytes.fromhex("7F1931")      # not its record
     assert _send(state, "19 16 01").hex() == "591601"                          # supported, none stored
-    assert _send(state, "19 16 02").hex() == "591602a001015000"               # aging counter 0
+    assert _send(state, "19 16 02").hex() == "591602a001015000d001005000"     # aging counter 0; D00100: EDS#870
     assert _send(state, "19 16 03") == bytes.fromhex("7F1931")                # no DTC has it
     assert _send(state, "19 16 F0") == bytes.fromhex("7F1931")                # above 0xEF
-    assert _send(state, "19 1A 01").hex() == "591aff01a0010150"               # record + DTC + status
-    assert _send(state, "19 1A 02").hex() == "591aff02a0010150"               # record + DTC + status
+    assert _send(state, "19 1A 01").hex() == "591aff01a0010150d0010050"       # record + DTC + status
+    assert _send(state, "19 1A 02").hex() == "591aff02a0010150d0010050"       # record + DTC + status
     assert _send(state, "19 1A 03").hex() == "591aff"                         # mask only
     assert _send(state, "19 1A 00") == bytes.fromhex("7F1931")                # 0x01..0xFD only
     assert _send(state, "19 16") == bytes.fromhex("7F1913")
@@ -60,7 +60,7 @@ def test_without_extended_data_0x16_and_0x1A_are_not_supported():
 
 def test_description_brings_the_same_records():
     state = sim.EcuState(sim.EcuModel.from_description(_ROBOT_DESC))
-    assert _send(state, "19 1A 01").hex() == "591aff01a0010150"
+    assert _send(state, "19 1A 01").hex() == "591aff01a0010150d0010050"
     assert _send(state, "19 04 A0 01 01 01").hex() == "5904a0010150"
 
 

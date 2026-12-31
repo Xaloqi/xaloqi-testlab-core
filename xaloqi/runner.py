@@ -98,9 +98,10 @@ except ImportError:
 try:
     from xaloqi.tester import (
         UdsTester, Session, ResetType, RoutineControl,
-        NrcError, TimeoutError as UdsTimeoutError, TransportError,
+        NrcError, TimeoutError as UdsTimeoutError, TransportError, UdsError,
     )
     from xaloqi.tester import _plugins
+    from xaloqi.tester._nrc import NRC_NAMES
     from xaloqi.tester._config import load_config
     from xaloqi.tester._security import derive_key
     from xaloqi.tester.transport.virtual import VirtualBus
@@ -113,7 +114,7 @@ except ImportError as _e:
 # Version
 # ---------------------------------------------------------------------------
 
-RUNNER_VERSION      = "1.9.0"
+RUNNER_VERSION      = "1.10.0"
 JSON_SCHEMA_VERSION = 1
 
 
@@ -161,35 +162,11 @@ USE_COLOUR = sys.stdout.isatty()
 def col(c: str, s: str) -> str:
     return (c + s + RESET) if USE_COLOUR else s
 
-# ---------------------------------------------------------------------------
-# NRC reference (mirrors EDS jobrunner.py)
-# ---------------------------------------------------------------------------
 
-NRC_NAMES: Dict[int, str] = {
-    0x10: "generalReject",
-    0x11: "serviceNotSupported",
-    0x12: "subFunctionNotSupported",
-    0x13: "incorrectMessageLengthOrInvalidFormat",
-    0x22: "conditionsNotCorrect",
-    0x24: "requestSequenceError",
-    0x31: "requestOutOfRange",
-    0x33: "securityAccessDenied",
-    0x34: "authenticationRequired",
-    0x35: "invalidKey",
-    0x36: "exceededNumberOfAttempts",
-    0x37: "requiredTimeDelayNotExpired",
-    0x51: "certificateVerificationFailedInvalidSignature",
-    0x52: "certificateVerificationFailedInvalidChainOfTrust",
-    0x54: "certificateVerificationFailedInvalidFormat",
-    0x55: "certificateVerificationFailedInvalidContent",
-    0x58: "ownershipVerificationFailed",
-    0x59: "challengeCalculationFailed",
-    0x5C: "configurationDataUsageFailed",
-    0x70: "uploadDownloadNotAccepted",
-    0x72: "generalProgrammingFailure",
-    0x73: "wrongBlockSequenceCounter",
-    0x7E: "subFunctionNotSupportedInActiveSession",
-    0x7F: "serviceNotSupportedInActiveSession",
+RESET_TYPE_MAP = {
+    "hard":     ResetType.HARD,
+    "keyOffOn": ResetType.KEY_OFF,
+    "soft":     ResetType.SOFT,
 }
 
 SESSION_MAP = {
@@ -208,7 +185,7 @@ ROUTINE_SUB_FN_MAP = {
     "results":        RoutineControl.REQUEST_RESULT,
 }
 
-# The 26 built-in (free) actions. SOME/IP and SOVD actions are registered by
+# The 29 built-in (free) actions. SOME/IP and SOVD actions are registered by
 # xaloqi-tester-pro through the xaloqi_tester.runner_actions entry-point group.
 VALID_ACTIONS = frozenset({
     "session", "security_access", "read_did", "write_did",
@@ -219,10 +196,22 @@ VALID_ACTIONS = frozenset({
     "transfer_data", "request_transfer_exit", "ecu_reset",
     "tester_present", "delay", "assert", "foreach_did",
     "authenticate", "deauthenticate", "read_periodic",
+    "inject_fault", "await_ecu",
 })
 
 # 0x2A transmissionMode names for the `read_periodic` action; a byte 1-3 works too.
 PERIODIC_RATES = {"slow": 1, "medium": 2, "fast": 3}
+
+# `await_ecu` defaults: how long to wait for the ECU, and the time from one
+# TesterPresent request to the next (also how long each waits for its answer).
+AWAIT_ECU_TIMEOUT_MS = 10000
+AWAIT_ECU_POLL_MS = 100
+# Over a transport with a connection (DoIP), await_ecu opens a new one when the
+# old one is closed, or after this long without an answer: an ECU that lost its
+# sockets in a restart does not close them. One TCP connect waits at most
+# AWAIT_ECU_CONNECT_S, so a lost SYN does not cost its 1 s retransmission.
+AWAIT_ECU_QUIET_S = 1.0
+AWAIT_ECU_CONNECT_S = 0.5
 
 # 0x2F inputOutputControlParameter names for the `io_control` action
 # (ISO 14229-1:2026 clause 12.2). A byte value is accepted as well.
@@ -386,6 +375,8 @@ ACTION_STEP_KEYS: Dict[str, frozenset] = {
         "rate", "dids", "window_ms", "periodic_can_id", "save_as",
         "min_count", "max_count", "interval_ms", "tolerance_pct",
         "payload_length", "payload_min", "payload_max", "payload_signed"}),
+    "inject_fault":            frozenset({"routine", "class"}),
+    "await_ecu":               frozenset({"timeout_ms", "poll_ms", "save_as"}),
 }
 
 
@@ -494,6 +485,12 @@ def validate_job_schema(
                         f"{job_name}.steps[{i}] (routine): 'sub_fn' must be one of "
                         f"{sorted(ROUTINE_SUB_FN_MAP)}, got '{sub_fn}'"
                     )
+            elif action == "ecu_reset":
+                reset_type = step.get("reset_type", "soft")
+                if not (isinstance(reset_type, str) and reset_type in RESET_TYPE_MAP):
+                    errors.append(
+                        f"{job_name}.steps[{i}] (ecu_reset): 'reset_type' must be one of "
+                        f"{sorted(RESET_TYPE_MAP)}, got {reset_type!r}")
             elif action == "io_control":
                 if "did" not in step:
                     errors.append(f"{job_name}.steps[{i}] (io_control): 'did' is required")
@@ -507,6 +504,10 @@ def validate_job_schema(
                             f"{sorted(IO_CONTROL_PARAMS)} or a byte, got {p!r}")
             elif action == "read_periodic":
                 errors.extend(_read_periodic_schema_errors(f"{job_name}.steps[{i}]", step))
+            elif action == "inject_fault":
+                errors.extend(_inject_fault_schema_errors(f"{job_name}.steps[{i}]", step))
+            elif action == "await_ecu":
+                errors.extend(_await_ecu_schema_errors(f"{job_name}.steps[{i}]", step))
             elif action == "read_dtc_stored_data":
                 if "record" in step:
                     try:
@@ -750,6 +751,35 @@ def _read_periodic_schema_errors(where: str, step: dict) -> List[str]:
     return errors
 
 
+def _routine_id(value: Any) -> int:
+    """A routine identifier: "0xFDF0", or the number (unquoted 0xFDF0 in YAML)."""
+    v = value if isinstance(value, int) and not isinstance(value, bool) else int(str(value), 16)
+    if not 0 <= v <= 0xFFFF:
+        raise ValueError(f"not a 2-byte routine identifier: {value!r}")
+    return v
+
+
+def _inject_fault_schema_errors(where: str, step: dict) -> List[str]:
+    errors = []
+    for key, parse, what in (("routine", _routine_id, "a 2-byte routine identifier (e.g. 0xFDF0)"),
+                             ("class", _parse_byte, "a byte (e.g. 0x04)")):
+        try:
+            parse(step.get(key))
+        except (TypeError, ValueError):
+            errors.append(f"{where} (inject_fault): '{key}' must be {what}, got {step.get(key)!r}")
+    return errors
+
+
+def _await_ecu_schema_errors(where: str, step: dict) -> List[str]:
+    errors = []
+    for key in ("timeout_ms", "poll_ms"):
+        if key in step and (not _is_num(step[key]) or step[key] <= 0):
+            errors.append(f"{where} (await_ecu): '{key}' must be a number > 0")
+    if "save_as" in step and (not isinstance(step["save_as"], str) or not step["save_as"]):
+        errors.append(f"{where} (await_ecu): 'save_as' must be a variable name")
+    return errors
+
+
 def _parse_nrc(raw) -> int:
     """Parse an expect_nrc value from YAML — accepts int (0x7F → 127) or hex string '0x7F'."""
     if isinstance(raw, int):
@@ -785,6 +815,8 @@ class CampaignExecutor:
         self.tester      = tester
         self.verbose     = verbose
         self.variables: Dict[str, bytes] = {}
+        # ECU name (None: the default ECU) -> when inject_fault sent its request
+        self._fault_sent: Dict[Optional[str], float] = {}
         # Multi-ECU workspace support: name -> UdsTester
         self._testers: Dict[str, UdsTester] = testers or {}
         self._workspace_path: Optional[str] = None  # set by the workspace hook
@@ -839,6 +871,7 @@ class CampaignExecutor:
         step_results = []
         job_ok       = True
         self.variables = {}
+        self._fault_sent = {}
 
         print()
         print(col(BOLD, "─" * 65))
@@ -956,6 +989,8 @@ class CampaignExecutor:
             "authenticate":          self._step_authenticate,
             "deauthenticate":        self._step_deauthenticate,
             "read_periodic":         self._step_read_periodic,
+            "inject_fault":          self._step_inject_fault,
+            "await_ecu":             self._step_await_ecu,
         }
 
         handler = dispatch.get(action)
@@ -1671,16 +1706,29 @@ class CampaignExecutor:
     async def _step_ecu_reset(self, step: dict, index: int) -> StepResult:
         reset_str = step.get("reset_type", "soft")
         wait_ms   = step.get("wait_ms", 2000)
-        rmap = {"hard": ResetType.HARD, "keyOffOn": ResetType.KEY_OFF, "soft": ResetType.SOFT}
-        reset_type = rmap.get(reset_str, ResetType.SOFT)
-
-        try:
-            resp = await self._resolve_tester(step).reset(reset_type)
-            if wait_ms > 0:
-                await asyncio.sleep(wait_ms / 1000.0)
+        if reset_str not in RESET_TYPE_MAP:
             return StepResult(
                 index=index, action="ecu_reset",
-                params={"reset_type": reset_str, "wait_ms": wait_ms},
+                params={"reset_type": reset_str, "wait_ms": wait_ms}, success=False,
+                error=f"Unknown reset_type: {reset_str!r}. Valid: {sorted(RESET_TYPE_MAP)}")
+        reset_type = RESET_TYPE_MAP[reset_str]
+
+        try:
+            tester = self._resolve_tester(step)
+            resp = await tester.reset(reset_type)
+            params: Dict[str, Any] = {"reset_type": reset_str, "wait_ms": wait_ms}
+            if wait_ms > 0:
+                await asyncio.sleep(wait_ms / 1000.0)
+                # The restart ended a DoIP connection, with or without closing
+                # it. wait_ms: 0 leaves the new one to await_ecu.
+                try:
+                    await tester.reconnect()
+                except (UdsError, OSError, asyncio.TimeoutError) as e:
+                    # The reset itself worked. The next step fails, or is await_ecu.
+                    params["reconnect_error"] = str(e) or type(e).__name__
+            return StepResult(
+                index=index, action="ecu_reset",
+                params=params,
                 success=True, response_pdu=_hex(resp.raw),
             )
         except NrcError as e:
@@ -1771,6 +1819,98 @@ class CampaignExecutor:
             success=not errors, request_pdu=req, response_pdu=_hex(resp.raw),
             saved_var=save_as, error="; ".join(errors) if errors else None)
 
+    async def _step_inject_fault(self, step: dict, index: int) -> StepResult:
+        """0x31 0x01 to a test routine that faults the ECU: no final answer is the pass.
+
+        Silence passes, and so does a responsePending (0x78) that no final
+        response follows. A positive or a negative response fails the step: the
+        ECU is still running, so nothing was injected. Silence alone does not
+        prove a fault (an ECU that is switched off is silent too): follow it
+        with await_ecu and a check of what the ECU reports.
+        """
+        rid = _routine_id(step.get("routine"))
+        fault_class = _parse_byte(step.get("class"))
+        params: Dict[str, Any] = {"routine": f"0x{rid:04X}", "class": f"0x{fault_class:02X}"}
+        pdu = bytes([0x31, 0x01]) + rid.to_bytes(2, "big") + bytes([fault_class])
+        tester = self._resolve_tester(step)
+        sent = time.monotonic()
+        try:
+            resp = await tester.raw_request(pdu)
+        except NrcError as e:
+            return StepResult(
+                index=index, action="inject_fault", params=params, success=False,
+                request_pdu=_hex(pdu), nrc=e.nrc, nrc_name=e.name, error=str(e))
+        except UdsTimeoutError:
+            self._fault_sent[step.get("ecu")] = sent
+            return StepResult(index=index, action="inject_fault", params=params,
+                              success=True, request_pdu=_hex(pdu))
+        return StepResult(
+            index=index, action="inject_fault", params=params, success=False,
+            request_pdu=_hex(pdu), response_pdu=_hex(resp),
+            error=f"The ECU answered {resp.hex(' ').upper()}: it did not fault")
+
+    async def _step_await_ecu(self, step: dict, index: int) -> StepResult:
+        """TesterPresent (3E 00) every poll_ms until 7E 00, at most timeout_ms.
+
+        recovery_ms, also in save_as (4 bytes, big-endian), is the time until
+        the ECU answers UDS again: from the request of the last inject_fault on
+        this ECU, else from the start of this step. It is an upper bound: as
+        coarse as poll_ms, and never less than the response timeout that
+        inject_fault waits for silence (polls: 1 means the ECU was back by then).
+
+        Over DoIP a new connection is opened when the ECU closed the old one or
+        has not answered on it for AWAIT_ECU_QUIET_S, so recovery_ms can be up
+        to that much later than the ECU.
+        """
+        timeout_ms = step.get("timeout_ms", AWAIT_ECU_TIMEOUT_MS)
+        poll_ms    = step.get("poll_ms", AWAIT_ECU_POLL_MS)
+        save_as    = step.get("save_as")
+        params: Dict[str, Any] = {"timeout_ms": timeout_ms, "poll_ms": poll_ms}
+        tester   = self._resolve_tester(step)
+        t_start  = time.monotonic()
+        fault_at = self._fault_sent.pop(step.get("ecu"), None)
+        deadline = t_start + timeout_ms / 1000.0
+        last     = "no answer"
+        polls    = 0
+        # Since when the current connection has been silent.
+        quiet_since = t_start if fault_at is None else fault_at
+
+        while (now := time.monotonic()) < deadline:
+            polls += 1
+            try:
+                if (getattr(tester._bus, "connection_lost", False)
+                        or (polls > 1 and now - quiet_since >= AWAIT_ECU_QUIET_S)):
+                    await asyncio.wait_for(tester.reconnect(AWAIT_ECU_CONNECT_S), deadline - now)
+                    quiet_since = time.monotonic()
+                # wait_for: a 0x78 to 3E 00 would otherwise wait P2*, past the deadline.
+                resp = await asyncio.wait_for(
+                    tester.raw_request(b"\x3E\x00", timeout=min(poll_ms / 1000.0, deadline - now)),
+                    timeout=max(0.0, deadline - time.monotonic()))
+            except (UdsError, OSError, asyncio.TimeoutError) as e:
+                # Not up yet: silent, a negative response, or a transport that
+                # reports the other side as gone.
+                if not isinstance(e, (UdsTimeoutError, asyncio.TimeoutError)):
+                    last = f"{type(e).__name__}: {e}"
+                if isinstance(e, NrcError):
+                    quiet_since = time.monotonic()  # it answers: the connection is good
+                await asyncio.sleep(max(0.0, min(now + poll_ms / 1000.0, deadline) - time.monotonic()))
+                continue
+            since = t_start if fault_at is None else fault_at
+            recovery_ms = (time.monotonic() - since) * 1000.0
+            params["recovery_ms"] = round(recovery_ms, 1)
+            params["measured_from"] = "await_ecu" if fault_at is None else "inject_fault"
+            params["polls"] = polls
+            if save_as:
+                self.variables[save_as] = min(round(recovery_ms), 0xFFFFFFFF).to_bytes(4, "big")
+            return StepResult(index=index, action="await_ecu", params=params, success=True,
+                              response_pdu=_hex(resp), saved_var=save_as)
+
+        params["polls"] = polls
+        error = (f"No positive TesterPresent response in {timeout_ms:g} ms "
+                 f"({polls} requests; last: {last})")
+        return StepResult(index=index, action="await_ecu", params=params, success=False,
+                          error=error)
+
     async def _step_tester_present(self, step: dict, index: int) -> StepResult:
         suppress = step.get("suppress", False)
         try:
@@ -1833,7 +1973,7 @@ class CampaignExecutor:
         readable = [
             d for d in dids
             if "read" in d.get("access", [])
-            and session_order.index(d.get("min_session", "default")) <= min_idx + 1
+            and session_order.index(d.get("min_session", "default")) <= min_idx
         ]
 
         if not readable:
@@ -1894,6 +2034,8 @@ class CampaignExecutor:
             return f"routine({step.get('id', '?')},{step.get('sub_fn', '?')})"
         if action == "delay":
             return f"delay({step.get('ms', 500)}ms)"
+        if action == "inject_fault":
+            return f"inject_fault({step.get('routine', '?')},{step.get('class', '?')})"
         if action == "authenticate":
             mode = step.get("mode", "normal")
             extra = "" if mode == "normal" else f",{mode}"
@@ -1917,6 +2059,8 @@ class CampaignExecutor:
                 p = result.params.get("passed", 0)
                 t = result.params.get("did_count", 0)
                 extra = f"{p}/{t} OK"
+            elif result.action == "await_ecu":
+                extra = f"{result.params.get('recovery_ms', 0):.0f} ms"
             print(col(GREEN, f"→ {'OK ' + extra:<12}") + f" ({result.duration_ms:.0f} ms)")
         else:
             err = result.error or "failed"

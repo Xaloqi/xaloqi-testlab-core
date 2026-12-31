@@ -19,7 +19,7 @@ USAGE:
 
 JSON INPUT: schema_version 1 — produced by testlab-run --json.
 
-VERSION: 1.9.0
+VERSION: 1.10.0
 =============================================================================
 """
 
@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from xaloqi.tester import _plugins
+from xaloqi.tester._nrc import NRC_NAMES
 
 SUPPORTED_SCHEMA_VERSION = 1
 
@@ -52,36 +53,6 @@ USE_COLOUR = sys.stdout.isatty()
 def col(c: str, s: str) -> str:
     return (c + s + RESET) if USE_COLOUR else s
 
-# ---------------------------------------------------------------------------
-# NRC reference table
-# ---------------------------------------------------------------------------
-
-NRC_NAMES: Dict[int, str] = {
-    0x10: "generalReject",
-    0x11: "serviceNotSupported",
-    0x12: "subFunctionNotSupported",
-    0x13: "incorrectMessageLengthOrInvalidFormat",
-    0x22: "conditionsNotCorrect",
-    0x24: "requestSequenceError",
-    0x31: "requestOutOfRange",
-    0x33: "securityAccessDenied",
-    0x34: "authenticationRequired",
-    0x35: "invalidKey",
-    0x36: "exceededNumberOfAttempts",
-    0x37: "requiredTimeDelayNotExpired",
-    0x51: "certificateVerificationFailedInvalidSignature",
-    0x52: "certificateVerificationFailedInvalidChainOfTrust",
-    0x54: "certificateVerificationFailedInvalidFormat",
-    0x55: "certificateVerificationFailedInvalidContent",
-    0x58: "ownershipVerificationFailed",
-    0x59: "challengeCalculationFailed",
-    0x5C: "configurationDataUsageFailed",
-    0x70: "uploadDownloadNotAccepted",
-    0x72: "generalProgrammingFailure",
-    0x73: "wrongBlockSequenceCounter",
-    0x7E: "subFunctionNotSupportedInActiveSession",
-    0x7F: "serviceNotSupportedInActiveSession",
-}
 
 # ---------------------------------------------------------------------------
 # JSON loading
@@ -148,6 +119,10 @@ def _step_label(step: dict) -> str:
         return f"routine({params.get('id', '?')},{params.get('sub_fn', '?')})"
     if action == "delay":
         return f"delay({params.get('ms', 500)}ms)"
+    if action == "inject_fault":
+        return f"inject_fault({params.get('routine', '?')},{params.get('class', '?')})"
+    if action == "await_ecu" and "recovery_ms" in params:
+        return f"await_ecu {params['recovery_ms']:.0f} ms"
     return action
 
 

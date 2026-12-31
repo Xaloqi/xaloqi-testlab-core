@@ -1,18 +1,18 @@
 {
  "model": {
-  "source": "EDS 23e38ad harness build of examples/robot_joint_controller_ecu; config is robot_joint_controller_ecu_diagnostics_config.yaml",
+  "source": "EDS 3d9a221 harness build of examples/robot_joint_controller_ecu; config is robot_joint_controller_ecu_diagnostics_config.yaml",
   "probes": [
    {
     "name": "19 0A",
     "steps": [],
     "request": "190A",
-    "stack": "590AFFA0010150A0020150A0010350A0030150A0030250"
+    "stack": "590AFFA0010150A0020150A0010350A0030150A0030250D0010050"
    },
    {
     "name": "19 08 FF FF",
     "steps": [],
     "request": "1908FFFF",
-    "stack": "5908FF8100A00101508100A00201508100A00103504100A00301504100A0030250"
+    "stack": "5908FF8100A00101508100A00201508100A00103504100A00301504100A00302504100D0010050"
    },
    {
     "name": "19 04 A0 01 01 FF",
@@ -54,7 +54,7 @@
     "name": "19 16 02",
     "steps": [],
     "request": "191602",
-    "stack": "591602A001015000"
+    "stack": "591602A001015000D001005000"
    },
    {
     "name": "19 16 F0",
@@ -66,13 +66,13 @@
     "name": "19 1A 01",
     "steps": [],
     "request": "191A01",
-    "stack": "591AFF01A0010150"
+    "stack": "591AFF01A0010150D0010050"
    },
    {
     "name": "19 1A 02",
     "steps": [],
     "request": "191A02",
-    "stack": "591AFF02A0010150"
+    "stack": "591AFF02A0010150D0010050"
    },
    {
     "name": "19 1A 00",
@@ -264,7 +264,7 @@
    }
   ]
  },
- "source": "EDS 23e38ad harness build of examples/basic_ecu",
+ "source": "EDS 3d9a221 harness build of examples/basic_ecu",
  "class": "hex = the stack's exact answer; pos / none / NRC:xx where it carries a fresh seed",
  "probes": [
   {

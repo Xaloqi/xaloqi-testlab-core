@@ -1417,3 +1417,75 @@ def test_bundled_standalone_example_resolves_its_ecu_name():
         "the exact defect: the demo's suggested next command printed 'ECU: ? v?'"
     )
     assert "?" not in format_ecu_identity(meta)
+
+
+# ── foreach_did: session filter (TestLab#186) ────────────────────────────────
+
+@pytest.mark.parametrize("min_session, expected", [
+    ("default", [0xF190]),
+    ("extended", [0xF190, 0xF187]),
+    ("programming", [0xF190, 0xF187, 0xF15A]),
+])
+def test_foreach_did_reads_only_dids_of_its_session(min_session, expected):
+    """A DID that needs a higher session than the step's is not read."""
+    import types
+    from xaloqi.runner import CampaignExecutor
+
+    read = []
+
+    class Tester:
+        async def read_did(self, did):
+            read.append(did)
+            return types.SimpleNamespace(data=b"\x00")
+
+    config = {
+        "dids": [{"id": "0xF190", "access": ["read"]},
+                 {"id": "0xF187", "access": ["read"], "min_session": "extended"},
+                 {"id": "0xF15A", "access": ["read"], "min_session": "programming"},
+                 {"id": "0xF199", "access": ["write"]}],
+        "jobs": {"j": {"steps": [{"action": "foreach_did", "min_session": min_session}]}},
+    }
+    res = asyncio.run(CampaignExecutor(config, "test", Tester()).execute_job("j"))
+    assert read == expected
+    assert res.steps[0].success and res.steps[0].params["did_count"] == len(expected)
+
+
+# ── ecu_reset: reset_type (TestLab#192) ──────────────────────────────────────
+
+@pytest.mark.parametrize("value", ["key_off_on", "Hard", "", 1])
+def test_ecu_reset_unknown_type_is_refused(value):
+    """Not sent as a soft reset: the step would pass without the reset it names."""
+    import types
+    from xaloqi.runner import CampaignExecutor, validate_job_schema
+
+    job = {"steps": [{"action": "ecu_reset", "reset_type": value, "wait_ms": 0}]}
+    errors = validate_job_schema("j", job)
+    assert len(errors) == 1 and "reset_type" in errors[0] and "keyOffOn" in errors[0]
+
+    sent = []
+
+    class Tester:
+        async def reset(self, reset_type):
+            sent.append(reset_type)
+            return types.SimpleNamespace(raw=b"\x51\x03")
+
+    res = asyncio.run(CampaignExecutor({"jobs": {"j": job}}, "test", Tester()).execute_job("j"))
+    assert not res.steps[0].success and sent == []
+
+
+@pytest.mark.parametrize("value", ["hard", "soft", "keyOffOn", None])
+def test_ecu_reset_known_types_validate(value):
+    from xaloqi.runner import validate_job_schema
+    step = {"action": "ecu_reset"} if value is None else {"action": "ecu_reset", "reset_type": value}
+    assert validate_job_schema("j", {"steps": [step]}) == []
+
+
+# ── NRC names: one table (TestLab#184) ───────────────────────────────────────
+
+def test_nrc_names_are_one_table():
+    from xaloqi import runner, tester, testlab
+    from xaloqi.tester._nrc import NRC_NAMES
+    assert runner.NRC_NAMES is testlab.NRC_NAMES is tester._NRC_NAMES is NRC_NAMES
+    assert NRC_NAMES[0x78] == "requestCorrectlyReceivedResponsePending"
+    assert NRC_NAMES[0x83] == "engineIsRunning" and NRC_NAMES[0x88] == "vehicleSpeedTooHigh"
+    assert set(range(0x81, 0x95)) - {0x8E} <= set(NRC_NAMES)

@@ -307,6 +307,138 @@
       "access": [
         "read"
       ],
+      "category": "storedData",
+      "description": "Zephyr's reason for the fatal error. Values from 16 up are specific to the architecture (zephyr/arch/<arch>/). 0xFF: no fatal error recorded.",
+      "encoding": {
+        "byte_order": "big",
+        "length": 1,
+        "type": "enum",
+        "values": [
+          {
+            "name": "CPU_EXCEPTION",
+            "value": 0
+          },
+          {
+            "name": "SPURIOUS_IRQ",
+            "value": 1
+          },
+          {
+            "name": "STACK_CHECK_FAIL",
+            "value": 2
+          },
+          {
+            "name": "KERNEL_OOPS",
+            "value": 3
+          },
+          {
+            "name": "KERNEL_PANIC",
+            "value": 4
+          },
+          {
+            "name": "NONE",
+            "value": 255
+          }
+        ]
+      },
+      "id": "0xFD00",
+      "length": 1,
+      "min_session": "default",
+      "name": "FatalErrorClass",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "category": "storedData",
+      "description": "Program counter, then link register, at the fatal error. 0: not available. The firmware's ELF file maps them to a function.",
+      "encoding": {
+        "fields": [
+          {
+            "byte_offset": 0,
+            "byte_order": "big",
+            "length": 4,
+            "name": "PC",
+            "offset": 0,
+            "scale": 1,
+            "type": "uint32"
+          },
+          {
+            "byte_offset": 4,
+            "byte_order": "big",
+            "length": 4,
+            "name": "LR",
+            "offset": 0,
+            "scale": 1,
+            "type": "uint32"
+          }
+        ],
+        "length": 8
+      },
+      "id": "0xFD01",
+      "length": 8,
+      "min_session": "default",
+      "name": "FatalErrorPcLr",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "category": "storedData",
+      "description": "Name of the thread, zero-padded to 12 characters; a longer one is cut",
+      "encoding": {
+        "length": 12,
+        "type": "ascii"
+      },
+      "id": "0xFD02",
+      "length": 12,
+      "min_session": "default",
+      "name": "FatalErrorThread",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "category": "storedData",
+      "description": "Fatal errors since the last one was reported, this one included",
+      "encoding": {
+        "byte_order": "big",
+        "length": 2,
+        "offset": 0,
+        "scale": 1,
+        "type": "uint16"
+      },
+      "id": "0xFD03",
+      "length": 2,
+      "min_session": "default",
+      "name": "FatalErrorCount",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
+      "category": "storedData",
+      "description": "Reset cause at the boot that reported it: Zephyr hwinfo RESET_* flags, 0 unknown",
+      "encoding": {
+        "byte_order": "big",
+        "length": 4,
+        "offset": 0,
+        "scale": 1,
+        "type": "uint32"
+      },
+      "id": "0xFD04",
+      "length": 4,
+      "min_session": "default",
+      "name": "FatalErrorResetCause",
+      "read_security_level": 0
+    },
+    {
+      "access": [
+        "read"
+      ],
       "category": "identData",
       "encoding": {
         "length": 4,
@@ -394,6 +526,40 @@
       "severity": "check_at_next_halt",
       "severity_byte": "0x41",
       "snapshots": []
+    },
+    {
+      "aging_threshold": 3,
+      "code": "0xD00100",
+      "description": "Controller restarted after a fatal software error",
+      "extended_data": [
+        {
+          "content": "occurrence_counter",
+          "length": 1,
+          "record_number": "0x01"
+        },
+        {
+          "content": "aging_counter",
+          "length": 1,
+          "record_number": "0x02"
+        }
+      ],
+      "severity": "check_at_next_halt",
+      "severity_byte": "0x41",
+      "snapshots": [
+        {
+          "data_length": 27,
+          "dids": [
+            "0xFD00",
+            "0xFD01",
+            "0xFD02",
+            "0xFD03",
+            "0xFD04"
+          ],
+          "name": "fatal",
+          "record_number": "0x20",
+          "update": "latest"
+        }
+      ]
     }
   ],
   "ecu": {

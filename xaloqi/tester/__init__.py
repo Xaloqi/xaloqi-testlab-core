@@ -32,6 +32,7 @@ from .exceptions import (
     SovdError, FlowControlOverflowError, ResponsePendingTimeoutError,
     RoutingActivationRefused,
 )
+from ._nrc import NRC_NAMES as _NRC_NAMES
 from ._isotp import IsoTpEngine, decode_st_min, _WFT_MAX, _N_BS_TIMEOUT
 from ._security import derive_key
 from ._config import TesterConfig, load_config, load_eds_config, load_testlab_config
@@ -388,39 +389,6 @@ class RoutineResponse(UdsResponse):
 
 
 # ---------------------------------------------------------------------------
-# NRC name table
-# ---------------------------------------------------------------------------
-
-_NRC_NAMES = {
-    0x10: "generalReject",
-    0x11: "serviceNotSupported",
-    0x12: "subFunctionNotSupported",
-    0x13: "incorrectMessageLength",
-    0x22: "conditionsNotCorrect",
-    0x24: "requestSequenceError",
-    0x31: "requestOutOfRange",
-    0x33: "securityAccessDenied",
-    0x34: "authenticationRequired",
-    0x35: "invalidKey",
-    0x36: "exceededNumberOfAttempts",
-    0x37: "requiredTimeDelayNotExpired",
-    0x51: "certificateVerificationFailedInvalidSignature",
-    0x52: "certificateVerificationFailedInvalidChainOfTrust",
-    0x54: "certificateVerificationFailedInvalidFormat",
-    0x55: "certificateVerificationFailedInvalidContent",
-    0x58: "ownershipVerificationFailed",
-    0x59: "challengeCalculationFailed",
-    0x5C: "configurationDataUsageFailed",
-    0x70: "uploadDownloadNotAccepted",
-    0x72: "generalProgrammingFailure",
-    0x73: "wrongBlockSequenceCounter",
-    0x78: "requestCorrectlyReceivedResponsePending",
-    0x7E: "subFunctionNotSupportedInActiveSession",
-    0x7F: "serviceNotSupportedInActiveSession",
-}
-
-
-# ---------------------------------------------------------------------------
 # UdsTester
 # ---------------------------------------------------------------------------
 
@@ -716,6 +684,22 @@ class UdsTester:
         if self._bus is not None and isinstance(self._interface, str):
             await self._bus.close()
             self._bus = None
+
+    # ── Connection ───────────────────────────────────────────────────────────
+
+    async def reconnect(self, connect_timeout: Optional[float] = None) -> bool:
+        """
+        Open the transport's connection again after the ECU restarted.
+
+        False if the transport has no connection (CAN). Raises
+        :class:`TransportError` if the ECU does not accept a new one.
+        """
+        reopen = getattr(self._bus, "reopen", None)
+        if reopen is None:
+            return False
+        async with self._request_lock:
+            await reopen(connect_timeout)
+        return True
 
     # ── Internal request/response ────────────────────────────────────────────
 
@@ -1932,6 +1916,9 @@ class SyncUdsTester:
         progress_cb: Optional[Callable] = None,
     ) -> UdsResponse:
         return self._run(self._async_tester.transfer_firmware(data, memory_address, block_size, progress_cb))
+
+    def reconnect(self, connect_timeout: Optional[float] = None) -> bool:
+        return self._run(self._async_tester.reconnect(connect_timeout))
 
     def raw_request(self, pdu: bytes, timeout: Optional[float] = None) -> bytes:
         return self._run(self._async_tester.raw_request(pdu, timeout))

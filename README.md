@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Xaloqi/xaloqi-testlab-core/actions/workflows/ci.yml/badge.svg)](https://github.com/Xaloqi/xaloqi-testlab-core/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Xaloqi/xaloqi-testlab-core/blob/main/LICENSE)
-[![PyPI](https://img.shields.io/pypi/v/xaloqi-tester.svg?cacheSeconds=3600&v=1.9.0)](https://pypi.org/project/xaloqi-tester/)
+[![PyPI](https://img.shields.io/pypi/v/xaloqi-tester.svg?cacheSeconds=3600&v=1.10.0)](https://pypi.org/project/xaloqi-tester/)
 
 **Free, open-source Python UDS (ISO 14229) client, ECU simulator, and
 campaign runner.** No hardware. No CAN interface. No commercial diagnostic
@@ -149,7 +149,7 @@ Differences you should know about:
   and OVERFLOW.
 - **VirtualBus** — the in-process transport and the **simulated ECU**
   (`xaloqi.sim`, also the `xaloqi-sim` command).
-- **Campaign runner** (`testlab-run`) — 20 UDS actions, `expect_nrc`,
+- **Campaign runner** (`testlab-run`) — 29 actions, `expect_nrc`,
   variable capture/interpolation, JSON output (schema shared with the
   Xaloqi EDS diagnostics stack, so the same result format works with
   either).
